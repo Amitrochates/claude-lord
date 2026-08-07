@@ -75,11 +75,12 @@ func parseRegistryFile(path string) (LiveSession, bool) {
 // registry recorded, by comparing /proc/<pid>/stat field 22 (starttime, in
 // clock ticks since boot) against wantProcStart.
 //
-// Verified on this machine: registry procStart == field 22 exactly. Note the
-// value is only comparable within a single boot — it is ticks-since-boot, not
-// an absolute timestamp.
+// The value is only comparable within a single boot — it is ticks-since-boot,
+// not an absolute timestamp.
 //
 // An empty wantProcStart falls back to a bare existence check.
+//
+// Linux-only: depends on procfs.
 func ProcessAlive(pid int, wantProcStart string) (bool, error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {

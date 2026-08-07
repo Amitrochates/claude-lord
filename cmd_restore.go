@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shlok/claude-lord/internal/claudefs"
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/claudefs"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 // cmdRestore lists and restores sessions.
@@ -131,8 +131,8 @@ func execResume(s ledger.Session) int {
 			bin = p
 		}
 	}
-	// Note: exec'ing the binary directly deliberately bypasses the shell, and
-	// with it the zsh `claude` function that refuses to run outside a git repo.
+	// Exec'ing the binary directly deliberately bypasses the shell, and with it
+	// any user-defined `claude` function or alias that would otherwise shadow it.
 	err := syscall.Exec(bin, []string{"claude", "--resume", s.SessionID}, os.Environ())
 	fmt.Fprintln(os.Stderr, "exec:", err)
 	return 1

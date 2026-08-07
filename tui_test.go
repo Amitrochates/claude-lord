@@ -6,7 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 func fixture() []ledger.Session {
@@ -116,7 +116,7 @@ func TestSearchOverridesCollapse(t *testing.T) {
 }
 
 // Worktree sessions group under the parent repo, so the row must name the
-// worktree or 24 worktrees look identical.
+// worktree or sibling worktrees look identical.
 func TestWorktreeNamedOnRow(t *testing.T) {
 	m := newModel(fixture(), "")
 	if !strings.Contains(stripStyle(m.View()), "wt · Beta work") {

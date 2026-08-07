@@ -1,0 +1,16 @@
+[Unit]
+Description=claude-lord: reconcile session ledger every 60s
+
+[Timer]
+# Run shortly after login so a boots row exists for this boot BEFORE any Claude
+# Code session starts. Without that, sessions started early would be attributed
+# to the previous boot and the crash chain would break.
+OnStartupSec=15s
+OnUnitActiveSec=60s
+AccuracySec=5s
+# Persistent so a missed run (machine off) fires on next boot rather than being
+# skipped — that first post-boot run is what detects the crash.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

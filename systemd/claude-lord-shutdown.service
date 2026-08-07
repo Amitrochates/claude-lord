@@ -1,0 +1,20 @@
+[Unit]
+Description=claude-lord: record a clean shutdown
+# Ordered before shutdown so a DELIBERATE reboot is distinguishable from a
+# force reboot. Without this every reboot looks like a crash — which is the
+# safe failure direction (over-offering restore beats losing work), so this is
+# polish rather than a requirement.
+DefaultDependencies=no
+Before=shutdown.target
+Conflicts=reboot.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Nothing to do on start; the work happens on stop, i.e. at shutdown.
+ExecStart=/bin/true
+ExecStop=%h/.local/bin/claude-lord mark-clean-shutdown
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

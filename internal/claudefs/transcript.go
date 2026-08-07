@@ -12,10 +12,10 @@ import (
 
 // Tail window sizes.
 //
-// Measured across 8 transcripts >100KB on this machine: the last ai-title and
-// away_summary sat within ~700 bytes of EOF in 7 of 8 files; worst case 26KB.
-// 64KB therefore captures the answer in essentially every real case, and the
-// 1MB widen exists only for the pathological tail.
+// Sampling transcripts >100KB, the last ai-title and away_summary sit within
+// ~1KB of EOF in the overwhelming majority of files. 64KB therefore captures
+// the answer in essentially every real case, and the 1MB widen exists only for
+// the pathological tail.
 const (
 	tailWindow = 64 << 10
 	wideWindow = 1 << 20
@@ -47,9 +47,9 @@ type TranscriptInfo struct {
 
 // ListTranscripts returns every real session transcript.
 //
-// Subagent transcripts live in <sessionId>/subagents/ and must be excluded —
-// on this machine 59 of 155 files are subagent logs, and counting them would
-// inflate the session list with entries that cannot be resumed.
+// Subagent transcripts live in <sessionId>/subagents/ and must be excluded.
+// They can easily outnumber real sessions, and counting them would inflate the
+// list with entries that cannot be resumed.
 func ListTranscripts() ([]string, error) {
 	root := ProjectsDir()
 	var out []string

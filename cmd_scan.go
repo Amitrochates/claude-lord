@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/shlok/claude-lord/internal/claudefs"
-	"github.com/shlok/claude-lord/internal/ledger"
-	"github.com/shlok/claude-lord/internal/repo"
+	"github.com/Amitrochates/claude-lord/internal/claudefs"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/repo"
 )
 
 // cmdScan reconciles the ledger against reality. Run every 60s by a systemd

@@ -46,9 +46,12 @@ func HistoryPath() string { return filepath.Join(Root(), "history.jsonl") }
 
 // ClaudeBinary resolves the real executable.
 //
-// There is a zsh function named `claude` that refuses to start outside a git
-// repo. Exec'ing this path directly bypasses the shell entirely, which is what
-// we want — routing through `zsh -c` would hit the wrapper.
+// Users commonly define a shell function or alias named `claude` that wraps the
+// real binary (adding flags, or refusing to start outside a git repo). Exec'ing
+// this path directly bypasses the shell entirely, which is what we want —
+// routing through `sh -c` would pick up the wrapper instead.
+//
+// Override with CLAUDE_BIN if the binary lives somewhere unusual.
 func ClaudeBinary() string {
 	if p := os.Getenv("CLAUDE_BIN"); p != "" {
 		return p

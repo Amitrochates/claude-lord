@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 const usage = `claude-lord — keep track of parallel Claude Code sessions

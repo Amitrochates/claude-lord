@@ -5,9 +5,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/shlok/claude-lord/internal/claudefs"
-	"github.com/shlok/claude-lord/internal/ledger"
-	"github.com/shlok/claude-lord/internal/repo"
+	"github.com/Amitrochates/claude-lord/internal/claudefs"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/repo"
 )
 
 // parkedWindow: history older than this is treated as finished rather than
@@ -52,7 +52,7 @@ func cmdBackfill(verbose bool) int {
 	}
 
 	// Resolving git costs three forks per call, so cache by directory — many
-	// sessions share a cwd (one repo here has 24 worktrees).
+	// sessions share a cwd (every worktree of a repo resolves identically).
 	repoCache := map[string]repo.Info{}
 	resolve := func(dir string) repo.Info {
 		if ri, ok := repoCache[dir]; ok {

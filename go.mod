@@ -1,4 +1,4 @@
-module github.com/shlok/claude-lord
+module github.com/Amitrochates/claude-lord
 
 go 1.26.3
 

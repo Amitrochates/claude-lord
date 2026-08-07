@@ -9,7 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 // ---------------------------------------------------------------------------
@@ -73,9 +73,10 @@ func newModel(sessions []ledger.Session, initialFilter string) model {
 		width: 120, height: 34,
 		collapsed: map[string]bool{},
 	}
-	// Collapse repos with nothing live or crashed. With 300+ sessions across 20
-	// projects — and 87 in a single repo — an always-expanded list is unusable.
-	// What needs attention stays open; history stays one keypress away.
+	// Collapse repos with nothing live or crashed. A long-lived install
+	// accumulates hundreds of sessions, and a single busy repo can hold dozens,
+	// so an always-expanded list is unusable. What needs attention stays open;
+	// history stays one keypress away.
 	byRepo := map[string][]ledger.Session{}
 	for _, s := range sessions {
 		byRepo[groupKey(s)] = append(byRepo[groupKey(s)], s)
@@ -110,9 +111,9 @@ func groupKey(s ledger.Session) string {
 
 // rebuild groups sessions under their repo and flattens to display rows.
 //
-// Grouping matters more than it looks: one repo here has 24 worktrees, so a
-// flat list is unreadable. Repo -> worktree is the hierarchy that matches how
-// the work is actually organised.
+// Grouping matters more than it looks: a repo can accumulate dozens of
+// worktrees, so a flat list is unreadable. Repo -> worktree is the hierarchy
+// that matches how the work is actually organised.
 func (m *model) rebuild() {
 	groups := map[string][]ledger.Session{}
 	var order []string
@@ -359,7 +360,7 @@ func (m model) View() string {
 		s := r.sess
 		badge := stateStyle(s.State).Render(fmt.Sprintf("%-8s", s.State))
 		// Worktrees group under their parent repo, so name the worktree on the
-		// row itself — otherwise 24 worktrees look like 24 identical entries.
+		// row itself — otherwise sibling worktrees look like identical entries.
 		name := s.DisplayTitle()
 		if s.IsWorktree {
 			name = baseName(s.WorktreeRoot) + " · " + name

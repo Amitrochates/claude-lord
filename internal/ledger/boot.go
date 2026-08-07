@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -16,7 +17,17 @@ type BootInfo struct {
 }
 
 // ReadBoot reads the current boot identity from /proc.
+//
+// Linux-only. Crash detection is built on boot_id, which has no portable
+// equivalent — macOS and BSD would need a different mechanism (kern.boottime
+// gives a boot timestamp but no per-boot identity), so fail loudly rather than
+// silently degrading to "nothing ever crashed".
 func ReadBoot() (BootInfo, error) {
+	if runtime.GOOS != "linux" {
+		return BootInfo{}, fmt.Errorf(
+			"claude-lord requires Linux: crash detection reads /proc/sys/kernel/random/boot_id (running on %s)",
+			runtime.GOOS)
+	}
 	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return BootInfo{}, fmt.Errorf("read boot_id: %w", err)

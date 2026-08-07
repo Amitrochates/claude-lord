@@ -2,6 +2,9 @@
 
 A durable work ledger and restore flow for parallel Claude Code sessions.
 
+Linux only — crash detection is built on `boot_id`, which has no portable
+equivalent.
+
 ## The problem
 
 Claude Code's live session registry (`~/.claude/sessions/<PID>.json`) holds one
@@ -18,14 +21,22 @@ features fall out of your head.
 ## Install
 
 ```bash
+git clone https://github.com/Amitrochates/claude-lord
+cd claude-lord && ./install.sh
+```
+
+That builds the binary into `~/.local/bin`, seeds the ledger from your existing
+history, installs the systemd user units, and runs a self-check. Everything is
+user-scoped — no root, no system-wide files.
+
+Manually, if you prefer:
+
+```bash
 go build -o claude-lord . && install -m755 claude-lord ~/.local/bin/
 claude-lord backfill      # seed from existing history + transcripts
 claude-lord doctor        # verify every assumption about Claude Code's layout
-```
-
-Enable the reconciler (already done if you ran the setup):
-
-```bash
+install -m644 systemd/claude-lord-*.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
 systemctl --user enable --now claude-lord-scan.timer
 systemctl --user enable claude-lord-shutdown.service
 ```
@@ -46,18 +57,21 @@ claude-lord doctor                self-check
 **Keys:** `j/k` move · `enter` restore (or toggle a group) · `space` collapse ·
 `z` collapse all · `tab` cycle filter · `/` search · `q` quit
 
+Groups holding live or crashed work open by default; pure history stays
+collapsed.
+
 ## How it works
 
 Three components, one binary.
 
-**Hooks** (`SessionStart`, `Stop`, `SessionEnd`) record session identity as it
-happens — one SQLite write, ~20ms, always exit 0. Optional: see below.
-
 **Reconciler** — a 60s systemd user timer. Validates liveness, detects crashes,
-and does transcript parsing off the interactive path. This is the *primary*
+and parses transcripts off the interactive path. This is the *primary*
 mechanism, not a fallback: hooks only fire for sessions started after install,
-`SessionEnd` cannot fire on SIGKILL, and a session dying between turns produces
-no event at all.
+`SessionEnd` cannot fire on `SIGKILL`, and a session dying between turns
+produces no event at all.
+
+**Hooks** (`SessionStart`, `Stop`, `SessionEnd`) record session identity as it
+happens — one SQLite write, always exit 0. Optional; see below.
 
 **TUI** — repo → session tree with live/parked/crashed badges, age, and the
 goal/next-step inline.
@@ -66,46 +80,62 @@ goal/next-step inline.
 
 `/proc/sys/kernel/random/boot_id` regenerates on every boot. Ledger rows carry
 the boot they were last alive under, so a row that was `live` under a boot that
-has now ended — without a clean shutdown — is by definition a reboot victim.
+has since ended — with no clean shutdown recorded — is by definition a reboot
+victim.
 
 |  | Signal | State |
 |---|---|---|
 | `/exit` or Ctrl-D | `SessionEnd` fires | `ended` |
-| Killed, machine stayed up | registry gone, boot_id unchanged | `ended` (`vanished`) |
+| Killed, machine stayed up | registry gone, `boot_id` unchanged | `ended` (`vanished`) |
 | **Force reboot** | `last_boot_alive` ≠ current boot, prior boot not clean | **`crashed`** |
 | Clean reboot | as above, prior boot marked clean | `ended` (`shutdown`) |
 
-PID alone is not enough to prove liveness — PID reuse would resurrect dead
-sessions — so `/proc/<pid>/stat` field 22 (`procStart`) must also match.
+Without the shutdown unit installed, a deliberate reboot is indistinguishable
+from a crash and shows as `crashed`. That's the safe failure direction:
+over-offering restore beats silently dropping work.
+
+PID alone cannot prove liveness — PID reuse would resurrect dead sessions — so
+`/proc/<pid>/stat` field 22 (`procStart`) must also match the recorded value.
 
 ### Performance
 
-Transcripts total ~122MB. The last `ai-title`/`away_summary` sits within ~700
-bytes of EOF in 7 of 8 large files, so parsing reads a 64KB tail and walks
-records *backwards*, taking the first hit for each field. `(size, mtime_ns)`
-watermarks mean unchanged files are never opened at all.
+Transcript corpora reach hundreds of megabytes, so full parsing on launch is
+off the table. The last `ai-title`/`away_summary` sits within ~1KB of EOF in the
+overwhelming majority of files, so parsing reads a 64KB tail and walks records
+*backwards*, taking the first hit for each field. `(size, mtime_ns)` watermarks
+mean unchanged files are never opened at all.
 
 ## Optional: hooks
 
-Not required — the 60s reconciler handles crash detection on its own. Hooks add
+Not required — the reconciler handles crash detection on its own. Hooks add
 precision: instant registration and exact `SessionEnd` reasons.
 
-Add to `~/.claude/settings.json` under `"hooks"` (additive — keep any existing
-entries; hooks from multiple entries all run):
+Add to `~/.claude/settings.json` under `"hooks"`. This is **additive**: hooks
+from multiple entries all run, so keep anything already there.
 
 ```json
 "SessionStart": [
   { "matcher": "", "hooks": [
-    { "type": "command", "command": "/home/shlok/.local/bin/claude-lord hook", "timeout": 5 } ] } ],
+    { "type": "command", "command": "claude-lord hook", "timeout": 5 } ] } ],
 "SessionEnd": [
   { "matcher": "", "hooks": [
-    { "type": "command", "command": "/home/shlok/.local/bin/claude-lord hook", "timeout": 5 } ] } ]
+    { "type": "command", "command": "claude-lord hook", "timeout": 5 } ] } ]
 ```
 
-Append to the existing `Stop` array's `hooks` list rather than replacing it.
+Append to the existing `Stop` array's inner `hooks` list rather than replacing
+it. If your hooks run with a minimal `PATH`, use the absolute path to the
+binary.
 
 **Deliberately no `UserPromptSubmit` hook** — that path sits between keystroke
 and response, and `history.jsonl` already records every prompt durably.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CLAUDE_DIR` | `~/.claude` | Claude Code's state directory |
+| `CLAUDE_BIN` | `~/.local/bin/claude`, else `$PATH` | Binary to exec on restore |
+| `CLAUDE_LORD_DB` | `~/.local/state/claude-lord/ledger.db` | Ledger location |
 
 ## Design notes
 
@@ -114,17 +144,26 @@ regenerated from `history.jsonl` + transcripts. That property is what makes
 every "Claude Code changed its format" risk survivable.
 
 **All format knowledge lives in `internal/claudefs`.** Nothing else knows a
-filename or JSON field name. Parsing is permissive: maps not structs, unknown
-record types skipped, malformed trailing lines tolerated (tailing a file being
-appended to *will* catch partial writes).
+filename or JSON field name, so a format change has one blast radius. Parsing is
+permissive: maps not structs, unknown record types skipped, malformed trailing
+lines tolerated (tailing a file being appended to *will* catch partial writes).
+`claude-lord doctor` asserts each assumption and names which one broke.
 
 **The project-dir slug is lossy** — both `/` and `.` become `-`, so it cannot be
 decoded back to a path. `cwd` always comes from inside a transcript or from
 `history.jsonl`.
 
 **Restore uses `syscall.Exec` after `chdir`.** `claude --resume <id>` fails from
-any other directory. `exec` avoids an orphan parent holding the pty and bypasses
-the zsh `claude` wrapper function.
+any other directory. `exec` avoids an orphan parent holding the pty, and
+bypasses any shell function or alias shadowing `claude`.
+
+**SQLite in WAL mode.** The ledger is mutable (rename, annotate, archive) and
+written concurrently by several hooks at once; JSONL handles the second but not
+the first, a directory of JSON files the reverse.
+
+**Worktrees resolve via git**, not by matching a path convention —
+`rev-parse --path-format=absolute --git-common-dir` handles bare repos and
+custom `$GIT_DIR` correctly.
 
 ## Not yet built
 
@@ -142,5 +181,6 @@ cmd_*.go           hook, scan, backfill, restore, doctor
 internal/claudefs  ALL Claude Code format knowledge — the blast radius
 internal/ledger    SQLite schema, boot tracking, crash detection
 internal/repo      git worktree resolution
-phase0/cl          throwaway zsh+fzf picker; delete once this is trusted
+systemd/           user units for the reconciler
+phase0/cl          standalone zsh+fzf picker; no ledger, no install
 ```

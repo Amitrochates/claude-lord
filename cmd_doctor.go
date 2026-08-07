@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/shlok/claude-lord/internal/claudefs"
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/claudefs"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 // cmdDoctor asserts every assumption this tool makes about Claude Code's

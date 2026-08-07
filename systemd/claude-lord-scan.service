@@ -1,0 +1,11 @@
+[Unit]
+Description=claude-lord: reconcile Claude Code session ledger
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/claude-lord scan
+# Short-lived by design. There is no daemon to leak or restart — if this fails,
+# the next tick simply tries again, and `systemctl --user status` tells the
+# whole story.
+TimeoutStartSec=60
+Nice=10

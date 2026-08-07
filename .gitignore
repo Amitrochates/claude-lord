@@ -6,3 +6,6 @@
 *.db-wal
 *.db-shm
 spool.jsonl
+
+# Personal product doc: contains internal/company specifics, kept local only.
+PRD.md

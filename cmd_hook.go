@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shlok/claude-lord/internal/ledger"
+	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
 // hookBudget is a hard ceiling on the hook's own work. Hooks block the Claude
