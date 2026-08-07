@@ -1,0 +1,8 @@
+# Compiled binary (10MB, rebuildable with `go build -o claude-lord .`)
+/claude-lord
+
+# Local ledger state, should it ever be written into the tree
+*.db
+*.db-wal
+*.db-shm
+spool.jsonl

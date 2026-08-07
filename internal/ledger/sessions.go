@@ -1,0 +1,229 @@
+package ledger
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// Session is a ledger row.
+type Session struct {
+	SessionID     string
+	Cwd           string
+	RepoRoot      string
+	WorktreeRoot  string
+	IsWorktree    bool
+	Branch        string
+	Title         string
+	UserTitle     string
+	Goal          string
+	PRUrl         string
+	SessionName   string
+	State         string
+	Status        string
+	PID           int
+	ProcStart     string
+	LastBootAlive string
+	FirstSeen     int64
+	LastSeen      int64
+	EndedAt       int64
+	EndReason     string
+	Origin        string
+	Notes         string
+}
+
+// DisplayTitle prefers a user-supplied name over the AI-generated one; the
+// auto-derived registry name ("backend-agentic-experiment-89") is a last resort
+// because it carries no information about the work.
+func (s Session) DisplayTitle() string {
+	switch {
+	case s.UserTitle != "":
+		return s.UserTitle
+	case s.Title != "":
+		return s.Title
+	case s.SessionName != "":
+		return s.SessionName
+	default:
+		return s.SessionID[:8]
+	}
+}
+
+// Touch inserts or updates a session, preserving fields the caller left empty.
+//
+// COALESCE(NULLIF(?,''), col) is the workhorse: a hook that knows only the id
+// and cwd must not blank out a title the transcript parser filled in earlier.
+func (d *DB) Touch(s Session) error {
+	now := NowMS()
+
+	// A caller that does not know when the session was last active (e.g. the
+	// transcript enricher, which only supplies title/goal) leaves LastSeen at
+	// zero. Such a call must NOT advance last_seen — doing so resets every
+	// row's age to "now" and destroys the staleness signal the whole
+	// parked-work view depends on.
+	//
+	// So: seed a value for the INSERT, but pass the raw (possibly zero) value
+	// into the ON CONFLICT branch, where MAX(0, existing) leaves it untouched.
+	insertFirst, insertLast := s.FirstSeen, s.LastSeen
+	if insertFirst == 0 {
+		insertFirst = now
+	}
+	if insertLast == 0 {
+		insertLast = now
+	}
+
+	_, err := d.sql.Exec(`
+		INSERT INTO sessions (
+			session_id, cwd, repo_root, worktree_root, is_worktree, git_branch,
+			title, goal, pr_url, session_name, state, status, pid, proc_start,
+			last_boot_alive, first_seen, last_seen, origin
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(session_id) DO UPDATE SET
+			cwd             = COALESCE(NULLIF(excluded.cwd,''),             sessions.cwd),
+			repo_root       = COALESCE(NULLIF(excluded.repo_root,''),       sessions.repo_root),
+			worktree_root   = COALESCE(NULLIF(excluded.worktree_root,''),   sessions.worktree_root),
+			is_worktree     = excluded.is_worktree,
+			git_branch      = COALESCE(NULLIF(excluded.git_branch,''),      sessions.git_branch),
+			title           = COALESCE(NULLIF(excluded.title,''),           sessions.title),
+			goal            = COALESCE(NULLIF(excluded.goal,''),            sessions.goal),
+			pr_url          = COALESCE(NULLIF(excluded.pr_url,''),          sessions.pr_url),
+			session_name    = COALESCE(NULLIF(excluded.session_name,''),    sessions.session_name),
+			state           = excluded.state,
+			status          = excluded.status,
+			pid             = excluded.pid,
+			proc_start      = excluded.proc_start,
+			last_boot_alive = COALESCE(excluded.last_boot_alive, sessions.last_boot_alive),
+			-- MAX(0, existing) is a no-op, so an unset LastSeen leaves age alone.
+			last_seen       = MAX(?, sessions.last_seen),
+			-- MIN() returns NULL if ANY argument is NULL, so guard explicitly
+			-- rather than reaching for NULLIF here.
+			first_seen      = CASE WHEN ? > 0
+			                       THEN MIN(?, sessions.first_seen)
+			                       ELSE sessions.first_seen END
+	`,
+		s.SessionID, s.Cwd, s.RepoRoot, s.WorktreeRoot, boolInt(s.IsWorktree), s.Branch,
+		s.Title, s.Goal, s.PRUrl, s.SessionName, s.State, s.Status, s.PID, s.ProcStart,
+		nullIfEmpty(s.LastBootAlive), insertFirst, insertLast, s.Origin,
+		s.LastSeen, s.FirstSeen, s.FirstSeen,
+	)
+	return err
+}
+
+// nullIfEmpty maps "" to SQL NULL.
+//
+// Required for last_boot_alive, which has a foreign key to boots(boot_id):
+// an empty string is a real value that matches no boot and fails the
+// constraint, whereas NULL correctly means "no boot history for this row".
+// Backfilled sessions depend on this — they must be NULL so they can never be
+// mistaken for victims of a reboot.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// LogEvent appends to the audit trail.
+func (d *DB) LogEvent(sessionID, bootID, kind, detail string) error {
+	_, err := d.sql.Exec(
+		`INSERT INTO events(session_id, boot_id, ts, kind, detail) VALUES(?,?,?,?,?)`,
+		sessionID, bootID, NowMS(), kind, detail)
+	return err
+}
+
+const selectCols = `
+	s.session_id, s.cwd,
+	COALESCE(s.repo_root,''), COALESCE(s.worktree_root,''), s.is_worktree,
+	COALESCE(s.git_branch,''), COALESCE(s.title,''), COALESCE(u.user_title,''),
+	COALESCE(s.goal,''), COALESCE(s.pr_url,''), COALESCE(s.session_name,''),
+	s.state, COALESCE(s.status,''), COALESCE(s.pid,0), COALESCE(s.proc_start,''),
+	COALESCE(s.last_boot_alive,''), s.first_seen, s.last_seen,
+	COALESCE(s.ended_at,0), COALESCE(s.end_reason,''), s.origin, COALESCE(u.notes,'')`
+
+func scanRows(rows *sql.Rows) ([]Session, error) {
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		var s Session
+		var isWT int
+		if err := rows.Scan(
+			&s.SessionID, &s.Cwd, &s.RepoRoot, &s.WorktreeRoot, &isWT,
+			&s.Branch, &s.Title, &s.UserTitle, &s.Goal, &s.PRUrl, &s.SessionName,
+			&s.State, &s.Status, &s.PID, &s.ProcStart, &s.LastBootAlive,
+			&s.FirstSeen, &s.LastSeen, &s.EndedAt, &s.EndReason, &s.Origin, &s.Notes,
+		); err != nil {
+			return nil, err
+		}
+		s.IsWorktree = isWT == 1
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// CrashSet returns the sessions killed by the most recent reboot: rows that
+// were alive under a previous boot and never received a clean shutdown.
+//
+// This is the query the whole product exists to answer.
+func (d *DB) CrashSet() ([]Session, error) {
+	boot, err := ReadBoot()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.sql.Query(`
+		SELECT `+selectCols+`
+		  FROM sessions s LEFT JOIN user_data u USING(session_id)
+		 WHERE s.state = 'crashed'
+		   AND COALESCE(s.last_boot_alive,'') != ?
+		   AND u.archived_at IS NULL
+		 ORDER BY s.last_seen DESC`, boot.ID)
+	if err != nil {
+		return nil, fmt.Errorf("crash set: %w", err)
+	}
+	return scanRows(rows)
+}
+
+// List returns sessions filtered by state, newest first. Empty state = all.
+func (d *DB) List(state string, limit int) ([]Session, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	q := `SELECT ` + selectCols + `
+	        FROM sessions s LEFT JOIN user_data u USING(session_id)
+	       WHERE u.archived_at IS NULL`
+	args := []any{}
+	if state != "" {
+		q += ` AND s.state = ?`
+		args = append(args, state)
+	}
+	q += ` ORDER BY s.last_seen DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.sql.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(rows)
+}
+
+// Get fetches one session by id.
+func (d *DB) Get(id string) (Session, error) {
+	rows, err := d.sql.Query(`SELECT `+selectCols+`
+		FROM sessions s LEFT JOIN user_data u USING(session_id)
+		WHERE s.session_id = ?`, id)
+	if err != nil {
+		return Session{}, err
+	}
+	list, err := scanRows(rows)
+	if err != nil {
+		return Session{}, err
+	}
+	if len(list) == 0 {
+		return Session{}, sql.ErrNoRows
+	}
+	return list[0], nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
