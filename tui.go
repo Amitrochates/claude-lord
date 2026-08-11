@@ -24,6 +24,7 @@ var (
 	stySelected = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("12"))
 	styGoal     = lipgloss.NewStyle().Foreground(lipgloss.Color("7"))
 	styWarn     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	styOK       = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	styFooter   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 )
 
@@ -59,6 +60,7 @@ type model struct {
 	height    int
 	chosen    *ledger.Session
 	status    string
+	statusErr bool
 	collapsed map[string]bool // repo key -> collapsed
 	// matched counts sessions passing the current filter/search, independent of
 	// whether their group is collapsed — collapsing hides rows, not sessions.
@@ -306,6 +308,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.rebuild()
 				return m, nil
 			}
+			// Launch into its own window and stay here: restoring one session
+			// should not cost you the list of the others.
+			if s, ok := m.current(); ok {
+				if host, err := spawnResume(s); err != nil {
+					m.status, m.statusErr = err.Error()+"  (press r to resume in this terminal)", true
+				} else {
+					m.status, m.statusErr = fmt.Sprintf("opened %s in a new %s window", s.DisplayTitle(), host), false
+				}
+			}
+		case "r":
+			// Escape hatch for when no window can be opened (bare tty, ssh
+			// without tmux) — the old behaviour: hand this terminal over.
 			if s, ok := m.current(); ok {
 				m.chosen = &s
 				return m, tea.Quit
@@ -381,14 +395,18 @@ func (m model) View() string {
 	if m.inSearch {
 		b.WriteString(styHeader.Render("/" + m.search + "█"))
 	} else {
-		help := "enter restore · tab filter · / search · j/k move · q quit"
+		help := "enter new window · r resume here · tab filter · / search · j/k move · q quit"
 		if m.search != "" {
 			help = "search: " + m.search + "  ·  esc clear · " + help
 		}
 		b.WriteString(styFooter.Render(help))
 	}
 	if m.status != "" {
-		b.WriteString("\n" + styWarn.Render(m.status))
+		sty := styOK
+		if m.statusErr {
+			sty = styWarn
+		}
+		b.WriteString("\n" + sty.Render(m.status))
 	}
 	return b.String()
 }

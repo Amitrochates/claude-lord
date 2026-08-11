@@ -54,11 +54,21 @@ claude-lord scan                  reconcile now (the timer does this every 60s)
 claude-lord doctor                self-check
 ```
 
-**Keys:** `j/k` move · `enter` restore (or toggle a group) · `space` collapse ·
-`z` collapse all · `tab` cycle filter · `/` search · `q` quit
+**Keys:** `j/k` move · `enter` restore in a new window (or toggle a group) ·
+`r` restore in this terminal · `space` collapse · `z` collapse all ·
+`tab` cycle filter · `/` search · `q` quit
 
 Groups holding live or crashed work open by default; pure history stays
 collapsed.
+
+`enter` opens each session in its own window and leaves the picker running, so
+one launch can restore several sessions. Inside tmux or Zellij that is a new
+window there; otherwise it is a new OS window from your terminal emulator
+(kitty, ghostty, wezterm, alacritty, foot, gnome-terminal, ptyxis, kgx, konsole,
+tilix, xfce4-terminal, terminator, urxvt, xterm, st, or whatever
+`x-terminal-emulator` points at). Set `CLAUDE_LORD_TERMINAL` to override. Over a
+bare SSH session with no multiplexer there is no window to open — `r` hands this
+terminal over instead.
 
 ## How it works
 
@@ -136,6 +146,7 @@ and response, and `history.jsonl` already records every prompt durably.
 | `CLAUDE_DIR` | `~/.claude` | Claude Code's state directory |
 | `CLAUDE_BIN` | `~/.local/bin/claude`, else `$PATH` | Binary to exec on restore |
 | `CLAUDE_LORD_DB` | `~/.local/state/claude-lord/ledger.db` | Ledger location |
+| `CLAUDE_LORD_TERMINAL` | the emulator you are running under, else the first one found | Terminal to open restored sessions in |
 
 ## Design notes
 
@@ -155,7 +166,11 @@ decoded back to a path. `cwd` always comes from inside a transcript or from
 
 **Restore uses `syscall.Exec` after `chdir`.** `claude --resume <id>` fails from
 any other directory. `exec` avoids an orphan parent holding the pty, and
-bypasses any shell function or alias shadowing `claude`.
+bypasses any shell function or alias shadowing `claude`. From the picker the
+same command instead goes to a new window (`spawn.go`), detached with `setsid`
+so closing the picker cannot take a restored session down with it — a resumed
+session owns a whole tty, so exec'ing in place would end the picker after one
+restore.
 
 **SQLite in WAL mode.** The ledger is mutable (rename, annotate, archive) and
 written concurrently by several hooks at once; JSONL handles the second but not
@@ -167,8 +182,8 @@ custom `$GIT_DIR` correctly.
 
 ## Not yet built
 
-- Bulk restore into tmux (N interactive sessions need N ttys; `--print` emits a
-  script meanwhile)
+- Bulk restore (one keypress for a whole crash set — today each is its own
+  `enter`; `--print` emits a script meanwhile)
 - Rename / annotate / archive / kill from the TUI
 - FTS5-backed search (currently substring matching)
 
@@ -177,6 +192,7 @@ custom `$GIT_DIR` correctly.
 ```
 main.go            dispatch
 tui.go             Bubble Tea picker
+spawn.go           opening a restored session in its own window
 cmd_*.go           hook, scan, backfill, restore, doctor
 internal/claudefs  ALL Claude Code format knowledge — the blast radius
 internal/ledger    SQLite schema, boot tracking, crash detection

@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Amitrochates/claude-lord/internal/claudefs"
 	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
@@ -111,12 +110,7 @@ func pick(list []ledger.Session, target string) (ledger.Session, bool) {
 // since lookup covers the repo plus its linked worktrees.)
 func execResume(s ledger.Session) int {
 	if _, err := os.Stat(s.Cwd); err != nil {
-		fmt.Fprintf(os.Stderr, "cwd no longer exists: %s\n", s.Cwd)
-		if s.RepoRoot != "" && s.Branch != "" {
-			fmt.Fprintf(os.Stderr, "\nlooks like a deleted worktree. to bring it back:\n")
-			fmt.Fprintf(os.Stderr, "  git -C %s worktree add %s %s\n",
-				shellQuote(s.RepoRoot), shellQuote(s.Cwd), s.Branch)
-		}
+		fmt.Fprintln(os.Stderr, missingCwdHint(s))
 		return 1
 	}
 	if err := syscall.Chdir(s.Cwd); err != nil {
@@ -124,18 +118,23 @@ func execResume(s ledger.Session) int {
 		return 1
 	}
 
-	bin := claudefs.ClaudeBinary()
-	if !strings.Contains(bin, "/") {
-		// Resolve via PATH ourselves; exec needs a real path.
-		if p, err := lookPath(bin); err == nil {
-			bin = p
-		}
-	}
 	// Exec'ing the binary directly deliberately bypasses the shell, and with it
 	// any user-defined `claude` function or alias that would otherwise shadow it.
-	err := syscall.Exec(bin, []string{"claude", "--resume", s.SessionID}, os.Environ())
+	err := syscall.Exec(claudePath(), []string{"claude", "--resume", s.SessionID}, os.Environ())
 	fmt.Fprintln(os.Stderr, "exec:", err)
 	return 1
+}
+
+// missingCwdHint explains a vanished cwd, and for a worktree says how to get it
+// back — a deleted worktree is the usual cause, and the transcript is still
+// there waiting for the directory to exist again.
+func missingCwdHint(s ledger.Session) string {
+	msg := fmt.Sprintf("cwd no longer exists: %s", s.Cwd)
+	if s.RepoRoot != "" && s.Branch != "" && s.Branch != "HEAD" {
+		msg += fmt.Sprintf("\nlooks like a deleted worktree. to bring it back:\n  git -C %s worktree add %s %s",
+			shellQuote(s.RepoRoot), shellQuote(s.Cwd), s.Branch)
+	}
+	return msg
 }
 
 func printList(list []ledger.Session, crash bool) {
