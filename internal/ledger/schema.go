@@ -95,6 +95,29 @@ CREATE TABLE IF NOT EXISTS transcript_cache (
   last_pr_url    TEXT,
   full_scan_done INTEGER NOT NULL DEFAULT 0
 );
+`
+
+// Schema v2: the last message the human typed, per session.
+//
+// The goal (away_summary) is written by the model and is missing on roughly a
+// fifth of sessions; the last user message exists for essentially all of them
+// and is usually more recent. Both are kept — they answer different questions.
+//
+// Written as ALTERs rather than folded into v1 so that databases created
+// before this change get the columns too. Applying them to a fresh v1 database
+// is the same work, so there is only one code path to be wrong about.
+const schemaV2 = `
+ALTER TABLE sessions         ADD COLUMN last_msg    TEXT;
+ALTER TABLE sessions         ADD COLUMN last_msg_at INTEGER;
+ALTER TABLE transcript_cache ADD COLUMN last_msg    TEXT;
+ALTER TABLE transcript_cache ADD COLUMN last_msg_ts INTEGER;
+
+-- Drop every watermark so the next scan re-reads all transcripts once and
+-- fills the new columns. Without this, a session's message stays empty until
+-- its transcript happens to grow again — which for finished work is never, and
+-- finished work is exactly what this column exists to describe. The cache is
+-- pure derived state, so discarding it costs one slow scan and nothing else.
+DELETE FROM transcript_cache;
 
 -- User-authored fields live here too, so ` + "`rebuild`" + ` can wipe and regenerate
 -- everything else without destroying anything the user typed.
@@ -105,6 +128,13 @@ CREATE TABLE IF NOT EXISTS user_data (
   archived_at INTEGER
 );
 `
+
+// migrations[i] upgrades a database at version i+1 to version i+2. Append
+// only; never edit an entry that has shipped.
+var migrations = []string{schemaV2}
+
+// schemaLatest is the version a freshly migrated database reports.
+var schemaLatest = len(migrations) + 1
 
 // FTS5 is optional: if the sqlite build lacks it, search degrades to LIKE
 // rather than the whole tool failing to start.

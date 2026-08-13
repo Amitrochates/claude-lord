@@ -16,6 +16,8 @@ type Session struct {
 	Title         string
 	UserTitle     string
 	Goal          string
+	LastMsg       string
+	LastMsgAt     int64
 	PRUrl         string
 	SessionName   string
 	State         string
@@ -49,7 +51,7 @@ func (s Session) DisplayTitle() string {
 
 // Touch inserts or updates a session, preserving fields the caller left empty.
 //
-// COALESCE(NULLIF(?,''), col) is the workhorse: a hook that knows only the id
+// COALESCE(NULLIF(?,”), col) is the workhorse: a hook that knows only the id
 // and cwd must not blank out a title the transcript parser filled in earlier.
 func (d *DB) Touch(s Session) error {
 	now := NowMS()
@@ -73,9 +75,9 @@ func (d *DB) Touch(s Session) error {
 	_, err := d.sql.Exec(`
 		INSERT INTO sessions (
 			session_id, cwd, repo_root, worktree_root, is_worktree, git_branch,
-			title, goal, pr_url, session_name, state, status, pid, proc_start,
-			last_boot_alive, first_seen, last_seen, origin
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			title, goal, last_msg, last_msg_at, pr_url, session_name, state, status,
+			pid, proc_start, last_boot_alive, first_seen, last_seen, origin
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			cwd             = COALESCE(NULLIF(excluded.cwd,''),             sessions.cwd),
 			repo_root       = COALESCE(NULLIF(excluded.repo_root,''),       sessions.repo_root),
@@ -84,6 +86,12 @@ func (d *DB) Touch(s Session) error {
 			git_branch      = COALESCE(NULLIF(excluded.git_branch,''),      sessions.git_branch),
 			title           = COALESCE(NULLIF(excluded.title,''),           sessions.title),
 			goal            = COALESCE(NULLIF(excluded.goal,''),            sessions.goal),
+			last_msg        = COALESCE(NULLIF(excluded.last_msg,''),        sessions.last_msg),
+			-- The timestamp belongs to the text, so it moves only when the text
+			-- does; a caller that knows neither must not blank the pair.
+			last_msg_at     = CASE WHEN excluded.last_msg != ''
+			                       THEN excluded.last_msg_at
+			                       ELSE sessions.last_msg_at END,
 			pr_url          = COALESCE(NULLIF(excluded.pr_url,''),          sessions.pr_url),
 			session_name    = COALESCE(NULLIF(excluded.session_name,''),    sessions.session_name),
 			state           = excluded.state,
@@ -100,7 +108,7 @@ func (d *DB) Touch(s Session) error {
 			                       ELSE sessions.first_seen END
 	`,
 		s.SessionID, s.Cwd, s.RepoRoot, s.WorktreeRoot, boolInt(s.IsWorktree), s.Branch,
-		s.Title, s.Goal, s.PRUrl, s.SessionName, s.State, s.Status, s.PID, s.ProcStart,
+		s.Title, s.Goal, s.LastMsg, s.LastMsgAt, s.PRUrl, s.SessionName, s.State, s.Status, s.PID, s.ProcStart,
 		nullIfEmpty(s.LastBootAlive), insertFirst, insertLast, s.Origin,
 		s.LastSeen, s.FirstSeen, s.FirstSeen,
 	)
@@ -133,7 +141,8 @@ const selectCols = `
 	s.session_id, s.cwd,
 	COALESCE(s.repo_root,''), COALESCE(s.worktree_root,''), s.is_worktree,
 	COALESCE(s.git_branch,''), COALESCE(s.title,''), COALESCE(u.user_title,''),
-	COALESCE(s.goal,''), COALESCE(s.pr_url,''), COALESCE(s.session_name,''),
+	COALESCE(s.goal,''), COALESCE(s.last_msg,''), COALESCE(s.last_msg_at,0),
+	COALESCE(s.pr_url,''), COALESCE(s.session_name,''),
 	s.state, COALESCE(s.status,''), COALESCE(s.pid,0), COALESCE(s.proc_start,''),
 	COALESCE(s.last_boot_alive,''), s.first_seen, s.last_seen,
 	COALESCE(s.ended_at,0), COALESCE(s.end_reason,''), s.origin, COALESCE(u.notes,'')`
@@ -146,7 +155,8 @@ func scanRows(rows *sql.Rows) ([]Session, error) {
 		var isWT int
 		if err := rows.Scan(
 			&s.SessionID, &s.Cwd, &s.RepoRoot, &s.WorktreeRoot, &isWT,
-			&s.Branch, &s.Title, &s.UserTitle, &s.Goal, &s.PRUrl, &s.SessionName,
+			&s.Branch, &s.Title, &s.UserTitle, &s.Goal, &s.LastMsg, &s.LastMsgAt,
+			&s.PRUrl, &s.SessionName,
 			&s.State, &s.Status, &s.PID, &s.ProcStart, &s.LastBootAlive,
 			&s.FirstSeen, &s.LastSeen, &s.EndedAt, &s.EndReason, &s.Origin, &s.Notes,
 		); err != nil {

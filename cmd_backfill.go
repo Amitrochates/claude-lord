@@ -126,6 +126,8 @@ func cmdBackfill(verbose bool) int {
 			Cwd:       cwd,
 			Title:     info.Title,
 			Goal:      info.Goal,
+			LastMsg:   info.LastMsg,
+			LastMsgAt: info.LastMsgAt,
 			PRUrl:     info.PRUrl,
 			Branch:    info.Branch,
 			Origin:    "transcript",

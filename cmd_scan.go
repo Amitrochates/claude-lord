@@ -156,17 +156,19 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 		if _, err := db.SQL().Exec(`
 			INSERT INTO transcript_cache
 				(path, session_id, size, mtime_ns, inode, parsed_at,
-				 last_title, last_goal, last_goal_ts, last_cwd, last_branch,
-				 last_pr_url, full_scan_done)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+				 last_title, last_goal, last_goal_ts, last_msg, last_msg_ts,
+				 last_cwd, last_branch, last_pr_url, full_scan_done)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(path) DO UPDATE SET
 				size=excluded.size, mtime_ns=excluded.mtime_ns, inode=excluded.inode,
 				parsed_at=excluded.parsed_at, last_title=excluded.last_title,
 				last_goal=excluded.last_goal, last_goal_ts=excluded.last_goal_ts,
+				last_msg=excluded.last_msg, last_msg_ts=excluded.last_msg_ts,
 				last_cwd=excluded.last_cwd, last_branch=excluded.last_branch,
 				last_pr_url=excluded.last_pr_url, full_scan_done=excluded.full_scan_done`,
 			p, info.SessionID, info.Size, info.MtimeNS, info.Inode, ledger.NowMS(),
-			info.Title, info.Goal, info.GoalAt, info.Cwd, info.Branch, info.PRUrl,
+			info.Title, info.Goal, info.GoalAt, info.LastMsg, info.LastMsgAt,
+			info.Cwd, info.Branch, info.PRUrl,
 			boolToInt(info.Complete),
 		); err != nil && verbose {
 			fmt.Fprintln(os.Stderr, "cache:", err)
@@ -176,14 +178,17 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 		// (backfill owns that, and it sets last_boot_alive correctly).
 		_, _ = db.SQL().Exec(`
 			UPDATE sessions SET
-				title      = COALESCE(NULLIF(?,''), title),
-				goal       = COALESCE(NULLIF(?,''), goal),
-				goal_at    = CASE WHEN ?>0 THEN ? ELSE goal_at END,
-				pr_url     = COALESCE(NULLIF(?,''), pr_url),
-				git_branch = COALESCE(NULLIF(?,''), git_branch),
+				title       = COALESCE(NULLIF(?,''), title),
+				goal        = COALESCE(NULLIF(?,''), goal),
+				goal_at     = CASE WHEN ?>0 THEN ? ELSE goal_at END,
+				last_msg    = COALESCE(NULLIF(?,''), last_msg),
+				last_msg_at = CASE WHEN ?>0 THEN ? ELSE last_msg_at END,
+				pr_url      = COALESCE(NULLIF(?,''), pr_url),
+				git_branch  = COALESCE(NULLIF(?,''), git_branch),
 				transcript_path = ?
 			WHERE session_id = ?`,
-			info.Title, info.Goal, info.GoalAt, info.GoalAt, info.PRUrl,
+			info.Title, info.Goal, info.GoalAt, info.GoalAt,
+			info.LastMsg, info.LastMsgAt, info.LastMsgAt, info.PRUrl,
 			info.Branch, p, info.SessionID)
 		updated++
 	}

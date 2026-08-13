@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
@@ -19,6 +20,13 @@ func fixture() []ledger.Session {
 		{SessionID: "cccc3333", Cwd: "/repo/b", RepoRoot: "/repo/b",
 			Title: "Gamma work", State: "ended", LastSeen: 1_600_000_000_000},
 	}
+}
+
+func withMessages() []ledger.Session {
+	s := fixture()
+	s[0].LastMsg = "why is the retry loop firing twice"
+	s[1].LastMsg = "ship it"
+	return s
 }
 
 func press(m model, key string) model {
@@ -112,6 +120,111 @@ func TestSearchOverridesCollapse(t *testing.T) {
 	}
 	if !found {
 		t.Error("search did not reveal a match inside a collapsed group")
+	}
+}
+
+// The last thing the user typed rides on the row beside the title — that pairing
+// is the whole point of showing it inline.
+func TestLastMessageOnRow(t *testing.T) {
+	m := newModel(withMessages(), "")
+	plain := stripStyle(m.View())
+	for _, want := range []string{"why is the retry loop firing twice", "ship it"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("last message %q missing from the list", want)
+		}
+	}
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, "Alpha work") && !strings.Contains(line, "retry loop") {
+			t.Error("message is not on the same line as its session name")
+		}
+	}
+}
+
+// Messages align in a column: a ragged left edge makes the list far harder to
+// scan than the padding costs.
+func TestMessageColumnAligned(t *testing.T) {
+	m := newModel(withMessages(), "")
+	m.width, m.height = 120, 40
+	plain := stripStyle(m.View())
+
+	col := -1
+	for _, line := range listRows(plain) {
+		for _, msg := range []string{"why is the retry loop", "ship it"} {
+			at := strings.Index(line, msg)
+			if at < 0 {
+				continue
+			}
+			// Byte offset != column: ▸ and · are multi-byte.
+			at = lipgloss.Width(line[:at])
+			if col >= 0 && at != col {
+				t.Errorf("message column jumps: %d vs %d", col, at)
+			}
+			col = at
+		}
+	}
+	if col < 0 {
+		t.Fatal("no messages rendered")
+	}
+}
+
+// listRows keeps the session rows and drops the header, detail pane and footer,
+// which have their own layouts.
+func listRows(view string) []string {
+	var out []string
+	for _, line := range strings.Split(view, "\n") {
+		for _, state := range []string{"live", "crashed", "ended", "parked"} {
+			if strings.Contains(line, state+"  ") {
+				out = append(out, line)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// A row must never outgrow the terminal, or every line wraps and the list
+// becomes unreadable.
+func TestRowFitsWidth(t *testing.T) {
+	long := strings.Repeat("some very long message text ", 20)
+	sessions := fixture()
+	sessions[0].LastMsg = long
+	sessions[0].Title = strings.Repeat("LongTitle", 10)
+
+	for _, w := range []int{60, 80, 120, 200} {
+		m := newModel(sessions, "")
+		m.width, m.height = w, 40
+		rows := listRows(stripStyle(m.View()))
+		if len(rows) == 0 {
+			t.Fatalf("width %d: no rows rendered", w)
+		}
+		for _, line := range rows {
+			if got := lipgloss.Width(line); got > w {
+				t.Errorf("width %d: row is %d columns: %q", w, got, line)
+			}
+		}
+	}
+}
+
+// Search covers the message too: what you typed is often the only phrase you
+// remember about a session.
+func TestSearchMatchesLastMessage(t *testing.T) {
+	m := newModel(withMessages(), "")
+	m.search = "retry loop"
+	m.rebuild()
+	if m.matched != 1 {
+		t.Fatalf("matched %d sessions, want 1", m.matched)
+	}
+}
+
+// Sessions with no message must not gain a stray separator or padding.
+func TestNoMessageLeavesRowUnchanged(t *testing.T) {
+	m := newModel(fixture(), "")
+	name, msg := m.nameAndMessage("Alpha work", "")
+	if msg != "" {
+		t.Errorf("invented a message: %q", msg)
+	}
+	if name != "Alpha work" {
+		t.Errorf("name padded with no message to align to: %q", name)
 	}
 }
 

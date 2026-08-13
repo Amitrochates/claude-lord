@@ -39,6 +39,12 @@ type TranscriptInfo struct {
 	Branch string
 	Cwd    string
 
+	// LastMsg is the most recent thing the human actually typed. It answers
+	// "what was I doing here?" for the ~20% of sessions that never produced an
+	// away_summary, and is fresher than the goal for the ones that did.
+	LastMsg   string
+	LastMsgAt int64
+
 	// Complete is false when a full-window scan still found no title/goal, so
 	// callers can record full_scan_done and stop re-reading. Roughly 10% of
 	// transcripts genuinely have no ai-title and 20% no away_summary.
@@ -104,7 +110,7 @@ func ParseTail(path string) (TranscriptInfo, error) {
 		return info, nil
 	}
 
-	if scanWindow(f, info.Size, tailWindow, &info); info.Title != "" && info.Goal != "" {
+	if scanWindow(f, info.Size, tailWindow, &info); info.Title != "" && info.Goal != "" && info.LastMsg != "" {
 		info.Complete = true
 		return info, nil
 	}
@@ -148,7 +154,8 @@ func scanWindow(f *os.File, size int64, window int64, info *TranscriptInfo) {
 			continue
 		}
 		apply(rec, info)
-		if info.Title != "" && info.Goal != "" && info.Branch != "" && info.Cwd != "" && info.PRUrl != "" {
+		if info.Title != "" && info.Goal != "" && info.Branch != "" && info.Cwd != "" &&
+			info.PRUrl != "" && info.LastMsg != "" {
 			return // everything we care about, found
 		}
 	}
@@ -171,6 +178,13 @@ func apply(rec map[string]any, info *TranscriptInfo) {
 			info.Goal = str(rec, "content")
 			info.GoalAt = parseTS(str(rec, "timestamp"))
 		}
+	case "user":
+		if info.LastMsg == "" {
+			if text, ok := humanPrompt(rec); ok {
+				info.LastMsg = text
+				info.LastMsgAt = parseTS(str(rec, "timestamp"))
+			}
+		}
 	}
 	// cwd and gitBranch ride along on most record types regardless of shape.
 	if info.Cwd == "" {
@@ -179,6 +193,104 @@ func apply(rec map[string]any, info *TranscriptInfo) {
 	if info.Branch == "" {
 		info.Branch = str(rec, "gitBranch")
 	}
+}
+
+// humanPrompt reports whether a `type:"user"` record is something the human
+// actually typed, and returns its text.
+//
+// Most user records are NOT prompts. Tool results, injected skill bodies,
+// slash-command expansions, bash-input echoes, compact continuations and
+// task notifications all arrive wearing the same type. Three filters, in
+// descending order of reliability:
+//
+//  1. origin.kind — present in current transcripts, and decisive: "human" vs
+//     "task-notification". Nothing typed by a person is ever anything else.
+//  2. isMeta / isSidechain — injected context and subagent turns.
+//  3. shape of the text — the only signal older transcripts (no origin field)
+//     offer. Every synthetic form there is wrapped in a tag, so a leading '<'
+//     is a reliable reject.
+func humanPrompt(rec map[string]any) (string, bool) {
+	if b, ok := rec["isMeta"].(bool); ok && b {
+		return "", false
+	}
+	if b, ok := rec["isSidechain"].(bool); ok && b {
+		return "", false
+	}
+	o, hasOrigin := rec["origin"].(map[string]any)
+	if hasOrigin && str(o, "kind") != "human" {
+		return "", false
+	}
+
+	// Typed prompts carry their text as a plain string. A block list means the
+	// harness assembled the record — an interrupt marker, a tool result, an
+	// injected skill body — so require an explicit human origin before
+	// believing one. Older transcripts have no origin field at all, and every
+	// block-list record in them is synthetic.
+	text, wasList := promptText(rec)
+	if wasList && !hasOrigin {
+		return "", false
+	}
+	if text == "" || strings.HasPrefix(text, "<") {
+		return "", false
+	}
+	// Bracketed status lines ("[Request interrupted by user]") are written by
+	// the harness in the user's voice; nothing was typed.
+	if strings.HasPrefix(text, "[") && strings.HasSuffix(text, "]") {
+		return "", false
+	}
+	// A /compact hand-off is the model's summary of the session, not a prompt.
+	if strings.HasPrefix(text, "This session is being continued") {
+		return "", false
+	}
+	return text, true
+}
+
+// promptText pulls the text out of message.content, which is either a plain
+// string or a block list, and reports which shape it found so the caller can
+// hold the two to different standards.
+//
+// Non-text blocks — tool_result, image — disqualify nothing on their own; they
+// simply contribute no text, so a pure tool-result record comes back empty.
+func promptText(rec map[string]any) (text string, wasList bool) {
+	msg, ok := rec["message"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	switch c := msg["content"].(type) {
+	case string:
+		return clean(c), false
+	case []any:
+		var parts []string
+		for _, b := range c {
+			blk, ok := b.(map[string]any)
+			if !ok || str(blk, "type") != "text" {
+				continue
+			}
+			if t := clean(str(blk, "text")); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, " "), true
+	}
+	return "", false
+}
+
+// clean flattens a prompt to a single display line: system-reminders the
+// harness appends are dropped, then all whitespace collapses to single spaces.
+func clean(s string) string {
+	for {
+		open := strings.Index(s, "<system-reminder>")
+		if open < 0 {
+			break
+		}
+		end := strings.Index(s[open:], "</system-reminder>")
+		if end < 0 {
+			s = s[:open] // unterminated — everything after it is reminder
+			break
+		}
+		s = s[:open] + s[open+end+len("</system-reminder>"):]
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func parseTS(s string) int64 {

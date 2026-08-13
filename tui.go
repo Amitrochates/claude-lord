@@ -212,7 +212,7 @@ func repoLabel(key string, list []ledger.Session) string {
 
 func matches(s ledger.Session, q string) bool {
 	q = strings.ToLower(q)
-	for _, f := range []string{s.DisplayTitle(), s.Goal, s.Branch, s.Cwd, s.Notes, s.SessionID} {
+	for _, f := range []string{s.DisplayTitle(), s.Goal, s.LastMsg, s.Branch, s.Cwd, s.Notes, s.SessionID} {
 		if strings.Contains(strings.ToLower(f), q) {
 			return true
 		}
@@ -379,12 +379,22 @@ func (m model) View() string {
 		if s.IsWorktree {
 			name = baseName(s.WorktreeRoot) + " · " + name
 		}
-		line := fmt.Sprintf("%s %-5s %s", badge, age(s.LastSeen), truncate(name, m.viewWidth()-26))
+		name, msg := m.nameAndMessage(name, s.LastMsg)
+
+		line := fmt.Sprintf("%s %-5s %s", badge, age(s.LastSeen), name)
+		if msg != "" {
+			// Dimmed, so the eye still lands on the title first and the message
+			// reads as the subordinate detail it is.
+			line += "  " + styDim.Render(msg)
+		}
 
 		if i == m.cursor {
 			b.WriteString("  ▸ " + stySelected.Render(" "+stripStyle(line)+" ") + "\n")
 		} else {
-			b.WriteString("    " + line + "\n")
+			// Five spaces, not four: the selected row spends one on the padding
+			// inside its highlight, and the columns must line up across both
+			// forms or the message column bends around the cursor.
+			b.WriteString("     " + line + "\n")
 		}
 	}
 
@@ -437,6 +447,14 @@ func (m model) detail() string {
 			b.WriteString("  " + styGoal.Render(l) + "\n")
 		}
 	}
+	// The row truncates the message to one column; here there is room for the
+	// whole thing, which is often the only record of what was actually asked.
+	if s.LastMsg != "" {
+		b.WriteString("\n")
+		for _, l := range wrap(s.LastMsg, m.width-8, 3) {
+			b.WriteString("  " + styDim.Render("› ") + styGoal.Render(l) + "\n")
+		}
+	}
 	return b.String()
 }
 
@@ -461,14 +479,58 @@ func wrap(s string, width, maxLines int) []string {
 	return out
 }
 
+// nameAndMessage splits the row's usable width between the session title and
+// the last thing the user typed.
+//
+// The title is padded to a fixed column so the messages line up down the list:
+// a ragged left edge on the second column costs far more scanning effort than
+// the wasted space saves. Titles are short and messages are long, so the split
+// is deliberately lopsided in the message's favour.
+func (m model) nameAndMessage(name, msg string) (string, string) {
+	avail := m.viewWidth() - 26 // gutter + state badge + age + right margin
+	msg = strings.Join(strings.Fields(msg), " ")
+	if msg == "" {
+		return truncate(name, avail), ""
+	}
+
+	nameCol := min(max(avail*2/5, 18), 44)
+	msgCol := avail - nameCol - 2
+	if msgCol < 12 {
+		// Too narrow to say anything useful; give the title the whole row
+		// rather than show two useless fragments.
+		return truncate(name, avail), ""
+	}
+	return padTo(truncate(name, nameCol), nameCol), truncate(msg, msgCol)
+}
+
+// Widths are measured with lipgloss.Width rather than len: a message is
+// arbitrary user text, and byte-slicing it mangles multi-byte characters and
+// misaligns every row that contains one.
 func truncate(s string, n int) string {
 	if n < 10 {
 		n = 10
 	}
-	if len(s) <= n {
+	if lipgloss.Width(s) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw > n-1 {
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	return b.String() + "…"
+}
+
+func padTo(s string, n int) string {
+	if pad := n - lipgloss.Width(s); pad > 0 {
+		return s + strings.Repeat(" ", pad)
+	}
+	return s
 }
 
 // stripStyle removes ANSI sequences so a selected row can be re-styled cleanly.

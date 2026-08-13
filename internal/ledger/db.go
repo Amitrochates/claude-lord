@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -13,9 +15,9 @@ import (
 
 // DB wraps the ledger database.
 type DB struct {
-	sql     *sql.DB
-	HasFTS  bool
-	Path    string
+	sql    *sql.DB
+	HasFTS bool
+	Path   string
 }
 
 // DefaultPath returns ~/.local/state/claude-lord/ledger.db, honouring XDG.
@@ -64,8 +66,8 @@ func Open(path string) (*DB, error) {
 	return db, nil
 }
 
-func (d *DB) Close() error   { return d.sql.Close() }
-func (d *DB) SQL() *sql.DB   { return d.sql }
+func (d *DB) Close() error { return d.sql.Close() }
+func (d *DB) SQL() *sql.DB { return d.sql }
 
 func (d *DB) migrate() error {
 	if _, err := d.sql.Exec(schemaV1); err != nil {
@@ -80,14 +82,55 @@ func (d *DB) migrate() error {
 	err := d.sql.QueryRow(`SELECT value FROM schema_meta WHERE key='version'`).Scan(&v)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = d.sql.Exec(`INSERT INTO schema_meta(key,value) VALUES('version','1')`)
-		return err
+		v = "1"
+		if _, err := d.sql.Exec(`INSERT INTO schema_meta(key,value) VALUES('version','1')`); err != nil {
+			return err
+		}
 	case err != nil:
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	// Forward-only additive migrations go here as versions accrue. Never drop
-	// or rename a column; if a field's meaning changes, add a new one.
+
+	cur, err := strconv.Atoi(v)
+	if err != nil || cur < 1 {
+		return fmt.Errorf("unreadable schema version %q", v)
+	}
+	if cur > schemaLatest {
+		// A newer build of the tool has touched this database. Every migration
+		// is additive, so the columns we know about are still there — refusing
+		// to start would be worse than carrying on.
+		return nil
+	}
+
+	// Forward-only additive migrations. Never drop or rename a column; if a
+	// field's meaning changes, add a new one.
+	for ; cur < schemaLatest; cur++ {
+		for _, stmt := range splitStatements(migrations[cur-1]) {
+			// A column that already exists means someone ran a build that had
+			// the migration before the version row caught up. That is a no-op,
+			// not a failure — anything else is real and must surface.
+			if _, err := d.sql.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+				return fmt.Errorf("migrate to v%d: %w", cur+1, err)
+			}
+		}
+		if _, err := d.sql.Exec(
+			`UPDATE schema_meta SET value=? WHERE key='version'`, strconv.Itoa(cur+1)); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// splitStatements breaks a migration into individual statements. SQLite's
+// ALTER TABLE takes one action per statement, and the driver executes one
+// statement per call, so a multi-ALTER migration cannot be sent as a block.
+func splitStatements(s string) []string {
+	var out []string
+	for _, stmt := range strings.Split(s, ";") {
+		if stmt = strings.TrimSpace(stmt); stmt != "" {
+			out = append(out, stmt)
+		}
+	}
+	return out
 }
 
 // NowMS is the ledger's time unit throughout: unix milliseconds.
