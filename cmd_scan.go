@@ -141,11 +141,16 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 			continue
 		}
 
-		var cachedSize, cachedMtime int64
+		// A cache hit needs both halves: the file has not changed AND the row
+		// was written by the parser we are running now. The watermark alone
+		// would pin finished sessions to whatever an older parser understood,
+		// since a transcript nobody is appending to never invalidates itself.
+		var cachedSize, cachedMtime, cachedParser int64
 		err = db.SQL().QueryRow(
-			`SELECT size, mtime_ns FROM transcript_cache WHERE path=?`, p,
-		).Scan(&cachedSize, &cachedMtime)
-		if err == nil && cachedSize == st.Size() && cachedMtime == st.ModTime().UnixNano() {
+			`SELECT size, mtime_ns, parser_version FROM transcript_cache WHERE path=?`, p,
+		).Scan(&cachedSize, &cachedMtime, &cachedParser)
+		if err == nil && cachedSize == st.Size() && cachedMtime == st.ModTime().UnixNano() &&
+			cachedParser == claudefs.ParserVersion {
 			continue // unchanged — the common path, and we never open the file
 		}
 
@@ -157,19 +162,20 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 			INSERT INTO transcript_cache
 				(path, session_id, size, mtime_ns, inode, parsed_at,
 				 last_title, last_goal, last_goal_ts, last_msg, last_msg_ts,
-				 last_cwd, last_branch, last_pr_url, full_scan_done)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+				 last_cwd, last_branch, last_pr_url, full_scan_done, parser_version)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(path) DO UPDATE SET
 				size=excluded.size, mtime_ns=excluded.mtime_ns, inode=excluded.inode,
 				parsed_at=excluded.parsed_at, last_title=excluded.last_title,
 				last_goal=excluded.last_goal, last_goal_ts=excluded.last_goal_ts,
 				last_msg=excluded.last_msg, last_msg_ts=excluded.last_msg_ts,
 				last_cwd=excluded.last_cwd, last_branch=excluded.last_branch,
-				last_pr_url=excluded.last_pr_url, full_scan_done=excluded.full_scan_done`,
+				last_pr_url=excluded.last_pr_url, full_scan_done=excluded.full_scan_done,
+				parser_version=excluded.parser_version`,
 			p, info.SessionID, info.Size, info.MtimeNS, info.Inode, ledger.NowMS(),
 			info.Title, info.Goal, info.GoalAt, info.LastMsg, info.LastMsgAt,
 			info.Cwd, info.Branch, info.PRUrl,
-			boolToInt(info.Complete),
+			boolToInt(info.Complete), claudefs.ParserVersion,
 		); err != nil && verbose {
 			fmt.Fprintln(os.Stderr, "cache:", err)
 		}

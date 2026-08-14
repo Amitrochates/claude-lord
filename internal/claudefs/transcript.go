@@ -21,6 +21,17 @@ const (
 	wideWindow = 1 << 20
 )
 
+// ParserVersion identifies what ParseTail knows how to extract. Bump it in the
+// same commit as any change that would produce a different TranscriptInfo for
+// an unchanged file — a new field, a fixed classifier, a widened window.
+//
+// Callers cache results keyed on the file watermark, which only answers "has
+// the file changed". Without this, teaching the parser something new leaves
+// every cached transcript stale forever, because finished sessions never grow
+// again and so never invalidate their own watermark. Bumping the version is
+// what forces those rows to be re-read exactly once.
+const ParserVersion = 1
+
 // TranscriptInfo is the distilled state of one session transcript.
 type TranscriptInfo struct {
 	Path      string

@@ -95,6 +95,15 @@ CREATE TABLE IF NOT EXISTS transcript_cache (
   last_pr_url    TEXT,
   full_scan_done INTEGER NOT NULL DEFAULT 0
 );
+
+-- User-authored fields live here too, so ` + "`rebuild`" + ` can wipe and regenerate
+-- everything else without destroying anything the user typed.
+CREATE TABLE IF NOT EXISTS user_data (
+  session_id  TEXT PRIMARY KEY,
+  user_title  TEXT,
+  notes       TEXT,
+  archived_at INTEGER
+);
 `
 
 // Schema v2: the last message the human typed, per session.
@@ -118,20 +127,30 @@ ALTER TABLE transcript_cache ADD COLUMN last_msg_ts INTEGER;
 -- finished work is exactly what this column exists to describe. The cache is
 -- pure derived state, so discarding it costs one slow scan and nothing else.
 DELETE FROM transcript_cache;
+`
 
--- User-authored fields live here too, so ` + "`rebuild`" + ` can wipe and regenerate
--- everything else without destroying anything the user typed.
-CREATE TABLE IF NOT EXISTS user_data (
-  session_id  TEXT PRIMARY KEY,
-  user_title  TEXT,
-  notes       TEXT,
-  archived_at INTEGER
-);
+// Schema v3: record which parser produced each cached transcript row.
+//
+// v2 cleared the cache to force a re-read, which is the right idea but the
+// wrong mechanism: a migration runs once per database, so it cannot help a
+// database that was stamped v2 by a build predating the clear — and it does
+// nothing for the NEXT parser change either. Every such change would need its
+// own throwaway migration, and forgetting one is silent: rows keep their old
+// values and no scan ever revisits them.
+//
+// Storing claudefs.ParserVersion alongside the watermark makes staleness a
+// property the scanner can test on every row, so the recovery is automatic and
+// the failure mode disappears. Existing rows default to 0, which matches no
+// real version, so they are all re-read exactly once.
+const schemaV3 = `
+ALTER TABLE transcript_cache ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 0;
 `
 
 // migrations[i] upgrades a database at version i+1 to version i+2. Append
-// only; never edit an entry that has shipped.
-var migrations = []string{schemaV2}
+// only; never edit an entry that has shipped — a database that already
+// recorded a version will never run it again, so an edit reaches only the
+// databases that did not need it.
+var migrations = []string{schemaV2, schemaV3}
 
 // schemaLatest is the version a freshly migrated database reports.
 var schemaLatest = len(migrations) + 1
