@@ -92,47 +92,13 @@ func cdWrapped(dir string, argv []string) []string {
 	return []string{"-e", "sh", "-c", "cd " + shellQuote(dir) + " && exec " + shellJoin(argv)}
 }
 
-// spawnResume launches `claude --resume` for s in a new window, detached from
-// this process, and returns the name of whatever hosted it.
+// spawnResume launches `claude --resume` for s in a new window opened in dir,
+// detached from this process, and returns the name of whatever hosted it.
 //
-// The window opens in resolveResumeDir's choice; a caller that wants to show
-// its note (the cwd was substituted) calls resolveResumeDir itself — it is
-// cheap when the cwd exists, which is the only case that repeats.
-func spawnResume(s ledger.Session) (string, error) {
-	dir, _, err := resolveResumeDir(s)
-	if err != nil {
-		return "", err
-	}
-	s.Cwd = dir
-	argv := resumeArgv(s)
-
-	// Inside a multiplexer, a new window there is what "new terminal" means —
-	// and it is the only option that works over SSH, where no GUI emulator can
-	// be reached.
-	if os.Getenv("TMUX") != "" {
-		if p, err := lookPath("tmux"); err == nil {
-			return "tmux", start(p, append([]string{"new-window", "-c", s.Cwd, "--"}, argv...), s.Cwd)
-		}
-	}
-	if os.Getenv("ZELLIJ") != "" {
-		if p, err := lookPath("zellij"); err == nil {
-			return "zellij", start(p, append([]string{"run", "--cwd", s.Cwd, "--"}, argv...), s.Cwd)
-		}
-	}
-
-	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-		return "", fmt.Errorf("no display and no multiplexer — nowhere to open a window")
-	}
-
-	spec, ok := terminalSpec()
-	if !ok {
-		return "", fmt.Errorf("no terminal emulator found; set CLAUDE_LORD_TERMINAL")
-	}
-	p, err := lookPath(spec.bin)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", spec.bin, err)
-	}
-	return baseName(spec.bin), start(p, spec.args(s.Cwd, argv), s.Cwd)
+// dir is the caller's resolveResumeDir answer rather than re-resolved here, so
+// the directory a caller warns about is the one the window opens in.
+func spawnResume(dir string, s ledger.Session) (string, error) {
+	return spawnIn(dir, resumeArgv(s))
 }
 
 // start runs argv fully detached: its own session, so closing the picker's
@@ -284,7 +250,6 @@ func spawnShell(dir string) (string, error) {
 
 // spawnIn runs argv in dir in a new window — a multiplexer window when inside
 // one, else a new OS window — and returns the name of whatever hosted it.
-// spawnResume predates it and still spells the same steps out inline.
 func spawnIn(dir string, argv []string) (string, error) {
 	if os.Getenv("TMUX") != "" {
 		if p, err := lookPath("tmux"); err == nil {

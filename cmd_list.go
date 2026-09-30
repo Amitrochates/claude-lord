@@ -137,7 +137,7 @@ func toJSON(s ledger.Session, now time.Time, hit *ledger.PromptHit) sessionJSON 
 		Archived: s.Archived,
 
 		DisplayTitle: s.DisplayTitle(),
-		ResumeCmd:    resumeCommand(s),
+		ResumeCmd:    resumeCommandFor(s),
 	}
 	if s.LastSeen > 0 {
 		j.AgeSeconds = int64(now.Sub(time.UnixMilli(s.LastSeen)) / time.Second)
@@ -416,5 +416,5 @@ func printDetail(w io.Writer, s ledger.Session) {
 	field("notes", s.Notes)
 	field("goal", strings.TrimSpace(s.Goal))
 	field("last msg", strings.TrimSpace(s.LastMsg))
-	field("resume", resumeCommand(s))
+	field("resume", resumeCommandFor(s))
 }

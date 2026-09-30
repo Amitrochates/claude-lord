@@ -259,6 +259,16 @@ func resumeCommand(s ledger.Session) string {
 	return "cd " + shellQuote(s.Cwd) + " && claude --resume " + s.SessionID
 }
 
+// resumeCommandFor is resumeCommand from wherever restore would really resume
+// s: the stand-in directory when the recorded cwd is gone (see
+// resolveResumeDir), else the recorded cwd, so the command at least names it.
+func resumeCommandFor(s ledger.Session) string {
+	if dir, _, err := resolveResumeDir(s); err == nil {
+		s.Cwd = dir
+	}
+	return resumeCommand(s)
+}
+
 func (m *model) copyResume() {
 	s, ok := m.current()
 	if !ok {
@@ -331,7 +341,7 @@ func (m *model) resumeInWindow(s ledger.Session) {
 		m.setErr(rd.err)
 		return
 	}
-	host, err := spawnResumeFn(s)
+	host, err := spawnResumeFn(rd.dir, s)
 	switch {
 	case err != nil:
 		m.setErr(err.Error() + "  (press r to resume in this terminal)")

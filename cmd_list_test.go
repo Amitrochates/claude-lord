@@ -330,3 +330,40 @@ func TestRestoreTargetNumericID(t *testing.T) {
 		t.Errorf("archived id: got %q, %v", s.SessionID, err)
 	}
 }
+
+// show and list --json hand out a resume command; for a session whose
+// worktree is gone it must be the one restore would run, from the stand-in
+// directory, not a cd into a path that no longer exists.
+func TestResumeCmdUsesStandInDir(t *testing.T) {
+	t.Setenv("CLAUDE_LORD_WORKSPACES", "")
+	db := openTestDB(t)
+	main := t.TempDir()
+	gone := filepath.Join(main, ".claude", "worktrees", "gone")
+	if err := db.Touch(ledger.Session{SessionID: "ffff6666", Cwd: gone, RepoRoot: main,
+		WorktreeRoot: gone, IsWorktree: true, Branch: "feat", State: "ended", Origin: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "cd " + shellQuote(main) + " && claude --resume ffff6666"
+
+	var out, errw bytes.Buffer
+	if rc := runShow(db, []string{"ffff", "--json"}, &out, &errw); rc != 0 {
+		t.Fatal(errw.String())
+	}
+	var o map[string]any
+	if err := json.Unmarshal(out.Bytes(), &o); err != nil {
+		t.Fatal(err)
+	}
+	if o["resume_cmd"] != want {
+		t.Errorf("show --json resume_cmd = %q, want %q", o["resume_cmd"], want)
+	}
+	for _, j := range listJSON(t, db, "id:ffff") {
+		if j["resume_cmd"] != want {
+			t.Errorf("list --json resume_cmd = %q, want %q", j["resume_cmd"], want)
+		}
+	}
+	out.Reset()
+	runShow(db, []string{"ffff"}, &out, &errw)
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("show text lacks %q:\n%s", want, out.String())
+	}
+}

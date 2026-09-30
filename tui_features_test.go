@@ -819,8 +819,12 @@ func TestTaskLog(t *testing.T) {
 // and says so loudly; the detail pane names the stand-in beforehand.
 func TestResumeNoteShown(t *testing.T) {
 	var spawned bool
+	var spawnedIn string
 	orig := spawnResumeFn
-	spawnResumeFn = func(ledger.Session) (string, error) { spawned = true; return "test", nil }
+	spawnResumeFn = func(dir string, _ ledger.Session) (string, error) {
+		spawned, spawnedIn = true, dir
+		return "test", nil
+	}
 	t.Cleanup(func() { spawnResumeFn = orig })
 
 	m := moveTo(t, flatModel(), "aaaa1111")
@@ -831,6 +835,9 @@ func TestResumeNoteShown(t *testing.T) {
 	m = press(m, "enter")
 	if !spawned || !m.statusErr || !strings.Contains(m.status, "resuming in /repo/a2") {
 		t.Errorf("note not surfaced: spawned=%v status=%q", spawned, m.status)
+	}
+	if spawnedIn != "/repo/a2" {
+		t.Errorf("window opened in %q, not the stand-in the note names", spawnedIn)
 	}
 
 	// No stand-in: refuse with the reason rather than spawn a doomed window.
