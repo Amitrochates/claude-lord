@@ -163,6 +163,11 @@ victim.
 | Crashed, then resumed | a prompt in the transcript after the crash | `ended` (`resumed`) |
 | Throwaway cwd | cwd under a `CLAUDE_LORD_IGNORE` prefix | `ended` (`ephemeral`) |
 
+`restore --last-crash` offers the victims of the most recent unclean boot
+only; leftovers of older crashes stay `crashed` and are listed by
+`claude-lord list crashed` and the picker's crashed filter until resumed or
+put away.
+
 Every scan settles rows of *any* earlier boot, not just the one before — the
 verdict must not depend on wall-clock ordering, because on a machine whose RTC
 is wrong at power-on the first timestamps of a boot can be months off.
@@ -303,7 +308,8 @@ and the `EnvironmentFile=` line from the drop-in above.
 A worktree is usually deleted once its PR merges, and sometimes recreated
 later to address review — at the same path or a new one. When a session's
 recorded cwd no longer exists, `restore`, the picker and `--print` choose a
-stand-in and say which:
+stand-in and say which (the `resume_cmd` of `show` and `list --json` uses it
+too):
 
 1. **A recreated worktree.** If a workspace currently maps the session's
    feature and one of its members is a checkout of the same repository, the
@@ -419,6 +425,7 @@ custom `$GIT_DIR` correctly.
 main.go            dispatch
 tui*.go            Bubble Tea picker: model, update, view, actions
 spawn.go           opening a restored session (or a shell) in its own window
+restore_dir.go     where to resume when the recorded cwd is gone
 cmd_*.go           hook, scan, backfill, restore, busy, doctor, list/search/show,
                    curation
 internal/claudefs  ALL Claude Code format knowledge — the blast radius
