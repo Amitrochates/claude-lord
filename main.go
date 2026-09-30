@@ -26,6 +26,7 @@ const usage = `claude-lord — keep track of parallel Claude Code sessions
   claude-lord scan [-v]                reconcile ledger against reality
   claude-lord backfill [-v]            seed the ledger from existing history
   claude-lord hook                     hook entrypoint (reads JSON on stdin)
+  claude-lord busy <path> [--json]     live sessions at/below path (exit 1 if any)
   claude-lord doctor                   verify assumptions about Claude Code's layout
   claude-lord mark-clean-shutdown      record a deliberate shutdown
   claude-lord unmark-clean-shutdown    revoke it (user manager restarted, e.g. after logout)
@@ -58,6 +59,8 @@ func run() int {
 		return cmdRestore(args)
 	case "list":
 		return cmdList(args)
+	case "busy":
+		return cmdBusy(args)
 	case "doctor":
 		return cmdDoctor()
 	case "mark-clean-shutdown", "unmark-clean-shutdown":

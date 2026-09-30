@@ -94,10 +94,16 @@ func cdWrapped(dir string, argv []string) []string {
 
 // spawnResume launches `claude --resume` for s in a new window, detached from
 // this process, and returns the name of whatever hosted it.
+//
+// The window opens in resolveResumeDir's choice; a caller that wants to show
+// its note (the cwd was substituted) calls resolveResumeDir itself — it is
+// cheap when the cwd exists, which is the only case that repeats.
 func spawnResume(s ledger.Session) (string, error) {
-	if _, err := os.Stat(s.Cwd); err != nil {
-		return "", fmt.Errorf("%s", missingCwdHint(s))
+	dir, _, err := resolveResumeDir(s)
+	if err != nil {
+		return "", err
 	}
+	s.Cwd = dir
 	argv := resumeArgv(s)
 
 	// Inside a multiplexer, a new window there is what "new terminal" means —

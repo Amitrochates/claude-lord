@@ -288,3 +288,43 @@ func TestListWithCuratedStates(t *testing.T) {
 		})
 	}
 }
+
+// A capped refresher must rotate: never-checked first, then the longest
+// unchecked, with recency only breaking ties. And a URL GitHub will not answer
+// for, once stamped, must stop heading the queue without losing its state.
+func TestDistinctOpenPRURLsRotatesAndMarkPRChecked(t *testing.T) {
+	db := openTemp(t)
+	for i, u := range []string{"u/a", "u/b", "u/c"} {
+		if err := db.Touch(Session{
+			SessionID: fmt.Sprintf("r%d", i), Cwd: "/r", State: "ended", Origin: "t",
+			PRUrl: u, LastSeen: int64(100 + i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recently active, but checked most recently of all: goes last.
+	if err := db.SetPRByURL("u/c", "OPEN", "APPROVED", false, 50); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetPRByURL("u/a", "OPEN", "", false, 20); err != nil {
+		t.Fatal(err)
+	}
+	urls, err := db.DistinctOpenPRURLs(1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(urls); got != "[u/b u/a u/c]" {
+		t.Errorf("order = %s, want [u/b u/a u/c]", got)
+	}
+
+	if err := db.MarkPRChecked("u/c", 900); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGet(t, db, "r2"); got.PRState != "OPEN" || got.PRReview != "APPROVED" || got.PRCheckedAt != 900 {
+		t.Errorf("mark changed state: %+v", got)
+	}
+	urls, _ = db.DistinctOpenPRURLs(800)
+	if got := fmt.Sprint(urls); got != "[u/b u/a]" {
+		t.Errorf("after mark = %s", got)
+	}
+}
