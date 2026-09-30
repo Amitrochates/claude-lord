@@ -51,6 +51,7 @@ claude-lord restore 3             cd + resume entry 3
 claude-lord restore --last-crash --print > restore.sh
 claude-lord list [state]          non-interactive listing
 claude-lord scan                  reconcile now (the timer does this every 60s)
+claude-lord busy <path> [--json]  live sessions at or below a path; exit 1 if any
 claude-lord doctor                self-check
 ```
 
@@ -147,6 +148,133 @@ and response, and `history.jsonl` already records every prompt durably.
 | `CLAUDE_BIN` | `~/.local/bin/claude`, else `$PATH` | Binary to exec on restore |
 | `CLAUDE_LORD_DB` | `~/.local/state/claude-lord/ledger.db` | Ledger location |
 | `CLAUDE_LORD_TERMINAL` | the emulator you are running under, else the first one found | Terminal to open restored sessions in |
+| `CLAUDE_LORD_GH` | on | `0` turns off PR status refresh (no `gh` calls at all) |
+| `CLAUDE_LORD_GH_BIN` | `gh` on `$PATH` | GitHub CLI used for PR status |
+| `CLAUDE_LORD_WORKSPACES` | unset (feature mapping off) | Colon-separated workspace roots; see [Integrating with a workspace tool](#integrating-with-a-workspace-tool) |
+| `CLAUDE_LORD_WORKSPACE_MARKER` | `.sesh` | Name of the optional `key=value` file inside each workspace |
+
+**The scan runs under systemd, not your shell.** Variables exported in
+`.zshrc` never reach it. Set them for the timer with a drop-in:
+
+```bash
+systemctl --user edit claude-lord-scan.service
+```
+```ini
+[Service]
+Environment=CLAUDE_LORD_WORKSPACES=%h/workspaces
+# Only if gh is not in /usr/bin or /usr/local/bin:
+Environment=CLAUDE_LORD_GH_BIN=%h/.local/bin/gh
+# Only if gh cannot reach its keyring from the service (see PR status):
+EnvironmentFile=-%h/.config/claude-lord/env
+```
+
+The interactive commands (`claude-lord`, `restore`) read the same variables
+from your shell, so export `CLAUDE_LORD_WORKSPACES` there too.
+
+## PR status
+
+Transcripts record the PR a session opened. Each scan asks `gh pr view` about
+at most 8 of them (10s each, 20s in total), longest-unchecked first, so a big
+backlog is worked through over successive scans rather than all at once. An
+open PR is rechecked at most every 10 minutes; `MERGED` and `CLOSED` are final
+and never asked about again. The result — state, review decision, draft — is
+stored per session.
+
+Failure never costs more than a stale badge. If `gh` is missing, logged out,
+or cannot read its token, the scan stops asking for that run, says so under
+`scan -v`, and records a `gh_error` event at most once an hour, which
+`claude-lord doctor` shows. A PR `gh` cannot answer for (no access, deleted
+repo, not GitHub) is stamped as checked so it stops holding up the rest.
+
+`gh` keeps its token in the desktop keyring by default. The systemd user
+service can reach it while you are logged in to a desktop session (the user
+manager exports `DBUS_SESSION_BUS_ADDRESS`), but not on a headless machine or
+before first login — `claude-lord doctor` will then report scan-time
+`gh_error`s. Fix that by giving the service a token of its own, never by
+putting one in the unit file:
+
+```bash
+mkdir -p ~/.config/claude-lord && install -m600 /dev/null ~/.config/claude-lord/env
+echo "GH_TOKEN=$(gh auth token)" > ~/.config/claude-lord/env
+```
+
+and the `EnvironmentFile=` line from the drop-in above.
+
+## Restoring a session whose directory is gone
+
+A worktree is usually deleted once its PR merges, and sometimes recreated
+later to address review — at the same path or a new one. When a session's
+recorded cwd no longer exists, `restore`, the picker and `--print` choose a
+stand-in and say which:
+
+1. **A recreated worktree.** If a workspace currently maps the session's
+   feature and one of its members is a checkout of the same repository, the
+   session resumes there — in the same subdirectory it was in, if that exists.
+2. **The main checkout,** for a worktree session with nothing better, with a
+   warning: the conversation comes back but the files on disk are not its
+   branch.
+
+Otherwise restore refuses and prints the `git worktree add` that would bring
+the directory back.
+
+Resuming from a different directory relies on Claude Code ≥ 2.1.223, whose
+`claude --resume <id>` searches the current project and its worktrees and then
+every other project, resolving when exactly one holds the transcript. Older
+versions search only the current repository's worktrees, which still covers
+both cases above as long as the stand-in belongs to the same repository.
+
+## Integrating with a workspace tool
+
+Tools that create one worktree per feature (often several repositories per
+feature) can tell claude-lord which feature each session belongs to, and ask
+it before deleting anything. The contract is a directory layout plus one
+command — nothing to link against.
+
+**Declare workspaces.** Point `CLAUDE_LORD_WORKSPACES` at one or more roots.
+Every subdirectory of a root is a workspace:
+
+```
+<root>/<feature>/            directory name is the feature, unless the marker says otherwise
+<root>/<feature>/<member>    symlink -> a worktree or checkout (any name, any number)
+<root>/<feature>/<marker>    optional; key=value lines. feature= and task= are read,
+                             everything else is ignored
+```
+
+On every scan, each session whose cwd (symlinks resolved on both sides) is a
+member directory, below one, or the workspace directory itself gets that
+feature and task. Nothing is ever unlinked: when the workspace is removed the
+sessions keep their feature, so finished work stays findable by it. A dangling
+member symlink still maps the path it points at.
+
+**Check before deleting.** Before removing a worktree, run
+
+```bash
+claude-lord busy <path>          # or --json
+```
+
+Exit 0: nothing is running there. Exit 1: sessions are live at or below
+`<path>` and are listed. Exit 2: error. Liveness is read from Claude Code's
+own registry and verified against `/proc` at call time, so a session started a
+second ago counts and one that just died does not — unlike the ledger, which
+can lag by a scan. Symlinks directly inside `<path>` are followed, so passing a
+workspace directory checks every worktree it links.
+
+**Example: sesh**, a personal workspace tool (not required), is what this was
+built against, and needs only configuration:
+
+```
+~/work/workspaces/2h-check/.sesh     feature=2h-check
+                                     task=T-038
+                                     member=node:/src/bcp:staging     (ignored)
+~/work/workspaces/2h-check/node   -> /src/bcp/.claude/worktrees/2h-check
+~/work/workspaces/2h-check/orch   -> /src/orch/.claude/worktrees/2h-check
+```
+
+```bash
+CLAUDE_LORD_WORKSPACES=~/work/workspaces   # marker defaults to .sesh
+# in the tool's remove path:
+claude-lord busy "$workspace_dir" || { echo "sessions still running"; exit 1; }
+```
 
 ## Design notes
 
@@ -164,8 +292,9 @@ lines tolerated (tailing a file being appended to *will* catch partial writes).
 decoded back to a path. `cwd` always comes from inside a transcript or from
 `history.jsonl`.
 
-**Restore uses `syscall.Exec` after `chdir`.** `claude --resume <id>` fails from
-any other directory. `exec` avoids an orphan parent holding the pty, and
+**Restore uses `syscall.Exec` after `chdir`** to the recorded cwd — where the
+session's files are, and the only directory older Claude Code versions would
+resume from (see above for when it is gone). `exec` avoids an orphan parent holding the pty, and
 bypasses any shell function or alias shadowing `claude`. From the picker the
 same command instead goes to a new window (`spawn.go`), detached with `setsid`
 so closing the picker cannot take a restored session down with it — a resumed
@@ -193,10 +322,12 @@ custom `$GIT_DIR` correctly.
 main.go            dispatch
 tui.go             Bubble Tea picker
 spawn.go           opening a restored session in its own window
-cmd_*.go           hook, scan, backfill, restore, doctor
+cmd_*.go           hook, scan, backfill, restore, busy, doctor
 internal/claudefs  ALL Claude Code format knowledge — the blast radius
 internal/ledger    SQLite schema, boot tracking, crash detection
 internal/repo      git worktree resolution
+internal/gh        PR status via the GitHub CLI
+internal/workspace workspace-directory contract → feature/task
 systemd/           user units for the reconciler
 phase0/cl          standalone zsh+fzf picker; no ledger, no install
 ```
