@@ -47,7 +47,8 @@ systemctl --user enable --now claude-lord-shutdown.service
 claude-lord                       interactive picker, grouped by repo
 claude-lord ui crashed            open pre-filtered (crashed|live|parked|ended|done|archived)
 claude-lord restore --last-crash  list sessions lost to the last reboot
-claude-lord restore 3             cd + resume entry 3
+claude-lord restore 3             cd + resume entry 3 of that list
+claude-lord restore 2bf9c1e0      cd + resume by id (any unique prefix, any session)
 claude-lord restore --last-crash --print > restore.sh
 claude-lord list [query...]       non-interactive listing (--json, --all, --limit N)
 claude-lord search <text>         which session was that prompt in? (--json)
@@ -61,8 +62,8 @@ claude-lord busy <path> [--json]  live sessions at or below a path; exit 1 if an
 claude-lord doctor                self-check
 ```
 
-`<id>` is any unique prefix of a session id — the eight characters `search`
-prints are enough, and the picker's detail pane shows the full id. An ambiguous prefix is an error, never a guess.
+`<id>` is any unique prefix of a session id — the eight characters `list` and
+`search` print are enough, and the picker's detail pane shows the full id. An ambiguous prefix is an error, never a guess.
 
 `list --json` prints every session field in snake_case plus `display_title`,
 `resume_cmd` and `age_seconds`, with no row cap. Plain `list` shows 60 rows and

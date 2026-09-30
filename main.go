@@ -20,7 +20,7 @@ const usage = `claude-lord — keep track of parallel Claude Code sessions
   claude-lord ui [filter]              same, pre-filtered
                                        (crashed|live|parked|ended|done|archived)
   claude-lord restore --last-crash     list sessions lost to the last reboot
-  claude-lord restore <n>              cd + resume that session
+  claude-lord restore <n|id>           cd + resume that session (row n above, or any id prefix)
   claude-lord restore --last-crash --print
                                        emit a paste-able restore script
   claude-lord list [query...] [--json] [--all] [--limit N]
@@ -29,7 +29,7 @@ const usage = `claude-lord — keep track of parallel Claude Code sessions
   claude-lord search <text...> [--json] which session was that prompt in?
   claude-lord show <id> [--json]       everything the ledger knows about one
   claude-lord rename <id> <title...>   name a session ("" restores the AI title)
-  claude-lord note <id> <text...>      set its note (- reads stdin, none clears)
+  claude-lord note <id> <text...>      set its note (- reads stdin, no text clears)
   claude-lord done|undone <id>...      mark finished, or not
   claude-lord archive|unarchive <id>...
                                        hide from the default views, or restore

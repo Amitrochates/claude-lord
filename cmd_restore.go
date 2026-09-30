@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -68,27 +69,13 @@ func cmdRestore(args []string) int {
 			printScript(list)
 			return 0
 		}
-		printList(list, lastCrash)
+		printList(os.Stdout, list, lastCrash)
 		return 0
 	}
 
-	sel, ok := pick(list, target)
-	if !ok {
-		// A number indexes the list just printed, but an id is global: the
-		// picker, `list` and `search` all show sessions older than the 40
-		// rows above, and their ids must restore too.
-		if _, numErr := strconv.Atoi(target); numErr != nil {
-			if id, err := db.ResolveID(target); err == nil {
-				sel, err = db.Get(id)
-				ok = err == nil
-			} else if errors.Is(err, ledger.ErrAmbiguous) {
-				fmt.Fprintf(os.Stderr, "ambiguous session id: %s\n", target)
-				return 1
-			}
-		}
-	}
-	if !ok {
-		fmt.Fprintf(os.Stderr, "no such session: %s\n", target)
+	sel, err := restoreTarget(db, list, target)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	if printOnly {
@@ -98,19 +85,28 @@ func cmdRestore(args []string) int {
 	return execResume(sel)
 }
 
-func pick(list []ledger.Session, target string) (ledger.Session, bool) {
-	if n, err := strconv.Atoi(target); err == nil {
+// restoreTarget resolves what `restore <target>` names. A short number indexes
+// the list just printed; anything else is an id prefix, which is global: the
+// picker, `list` and `search` all show sessions older than restore's own 40
+// rows, and their ids must restore too.
+//
+// A short id is eight hex characters and can be all digits, so only a number
+// shorter than that is a row number.
+func restoreTarget(db *ledger.DB, list []ledger.Session, target string) (ledger.Session, error) {
+	if n, err := strconv.Atoi(target); err == nil && len(target) < 8 {
 		if n >= 1 && n <= len(list) {
-			return list[n-1], true
+			return list[n-1], nil
 		}
-		return ledger.Session{}, false
+		return ledger.Session{}, fmt.Errorf("no such session: %s (the list has %d)", target, len(list))
 	}
-	for _, s := range list {
-		if s.SessionID == target || strings.HasPrefix(s.SessionID, target) {
-			return s, true
-		}
+	id, err := db.ResolveID(target)
+	switch {
+	case errors.Is(err, ledger.ErrAmbiguous):
+		return ledger.Session{}, fmt.Errorf("ambiguous session id: %s", target)
+	case err != nil:
+		return ledger.Session{}, fmt.Errorf("no such session: %s", target)
 	}
-	return ledger.Session{}, false
+	return db.Get(id)
 }
 
 // execResume replaces this process with claude.
@@ -157,36 +153,55 @@ func missingCwdHint(s ledger.Session) string {
 	return msg
 }
 
-func printList(list []ledger.Session, crash bool) {
+// printList is restore's own listing: rows numbered for `restore <n>`.
+func printList(w io.Writer, list []ledger.Session, crash bool) {
 	if crash {
-		fmt.Printf("%d session(s) lost to the last reboot:\n\n", len(list))
+		fmt.Fprintf(w, "%d session(s) lost to the last reboot:\n\n", len(list))
 	} else {
-		fmt.Printf("%d session(s):\n\n", len(list))
+		fmt.Fprintf(w, "%d session(s):\n\n", len(list))
 	}
+	printRows(w, list, func(i int, _ ledger.Session) string { return fmt.Sprintf("%2d", i+1) })
+	fmt.Fprintln(w, "restore:  claude-lord restore <n>")
+	fmt.Fprintln(w, "script :  claude-lord restore --last-crash --print")
+}
+
+// printIDList is `list`'s output. Its rows are a filtered slice of the whole
+// ledger, so a row number would index nothing restore knows about; each row
+// carries the short id restore resolves globally instead.
+func printIDList(w io.Writer, list []ledger.Session) {
+	fmt.Fprintf(w, "%d session(s):\n\n", len(list))
+	printRows(w, list, func(_ int, s ledger.Session) string { return shortID(s.SessionID) })
+	fmt.Fprintln(w, "restore:  claude-lord restore <id>")
+}
+
+func printRows(w io.Writer, list []ledger.Session, label func(int, ledger.Session) string) {
 	for i, s := range list {
 		loc := tildeHome(s.Cwd)
 		if s.RepoRoot != "" {
 			loc = shortLabel(s)
 		}
-		fmt.Printf("  %2d  %-9s %-6s %s\n", i+1, s.State, age(s.LastSeen), s.DisplayTitle())
-		fmt.Printf("      %s", loc)
+		lab := label(i, s)
+		pad := strings.Repeat(" ", len(lab)+4)
+		fmt.Fprintf(w, "  %s  %-9s %-6s %s\n", lab, s.State, age(s.LastSeen), s.DisplayTitle())
+		fmt.Fprintf(w, "%s%s", pad, loc)
 		// "HEAD" is what git reports for a detached or commit-less checkout —
 		// it names no branch, so showing it is just noise.
 		if s.Branch != "" && s.Branch != "HEAD" {
-			fmt.Printf("  [%s]", s.Branch)
+			fmt.Fprintf(w, "  [%s]", s.Branch)
 		}
 		if _, err := os.Stat(s.Cwd); err != nil {
-			fmt.Printf("  (cwd missing)")
+			fmt.Fprintf(w, "  (cwd missing)")
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 		if g := firstLine(s.Goal); g != "" {
-			fmt.Printf("      %s\n", g)
+			fmt.Fprintf(w, "%s%s\n", pad, g)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
-	fmt.Println("restore:  claude-lord restore <n>")
-	fmt.Println("script :  claude-lord restore --last-crash --print")
 }
+
+// shortID is the id prefix every command prints and accepts.
+func shortID(id string) string { return id[:min(8, len(id))] }
 
 func printScript(list []ledger.Session) {
 	fmt.Println("#!/usr/bin/env bash")

@@ -240,7 +240,7 @@ func runList(db *ledger.DB, args []string, out, errw io.Writer) int {
 		fmt.Fprintln(out, "no sessions match.")
 		return 0
 	}
-	printList(matched, false)
+	printIDList(out, matched)
 	if total > len(matched) {
 		// Never truncate silently: say how much is hidden and how to see it.
 		fmt.Fprintf(out, "(showing %d of %d — --limit 0 for all)\n", len(matched), total)

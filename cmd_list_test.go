@@ -281,3 +281,52 @@ func TestShow(t *testing.T) {
 		}
 	}
 }
+
+// `list` filters across the whole ledger, so its rows cannot be numbered the
+// way `restore` numbers its own 40: the footer would send the user to the
+// wrong session. It shows ids, which restore resolves globally.
+func TestListTextShowsIDs(t *testing.T) {
+	db := openTestDB(t)
+	var out, errw bytes.Buffer
+	if rc := runList(db, []string{"pr:merged"}, &out, &errw); rc != 0 {
+		t.Fatalf("rc=%d %s", rc, errw.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "bbbb2222") {
+		t.Errorf("row has no session id:\n%s", got)
+	}
+	if !strings.Contains(got, "claude-lord restore <id>") || strings.Contains(got, "restore <n>") {
+		t.Errorf("footer must point at restore <id>:\n%s", got)
+	}
+	if strings.Contains(got, "--last-crash --print") {
+		t.Errorf("list footer offers the crash script:\n%s", got)
+	}
+}
+
+// A short id is eight hex characters, and some are all digits. Such an id must
+// resolve as an id, not be read as an out-of-range row number of restore's
+// own listing; a small number still indexes that listing.
+func TestRestoreTargetNumericID(t *testing.T) {
+	db := openTestDB(t)
+	addSession(t, db, "12345678-aaaa")
+	list, err := db.List("", 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := restoreTarget(db, list, "12345678")
+	if err != nil || s.SessionID != "12345678-aaaa" {
+		t.Errorf("numeric id: got %q, %v", s.SessionID, err)
+	}
+	s, err = restoreTarget(db, list, "1")
+	if err != nil || s.SessionID != list[0].SessionID {
+		t.Errorf("row number: got %q, %v", s.SessionID, err)
+	}
+	if _, err := restoreTarget(db, list, "99"); err == nil {
+		t.Error("out-of-range row number resolved")
+	}
+	// Outside the 40-row listing, an id still restores.
+	s, err = restoreTarget(db, list, "eeee")
+	if err != nil || s.SessionID != "eeee5555" {
+		t.Errorf("archived id: got %q, %v", s.SessionID, err)
+	}
+}
