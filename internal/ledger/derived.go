@@ -45,8 +45,12 @@ func (d *DB) SetPRByURL(url string, state, review string, draft bool, checkedAt 
 
 // DistinctOpenPRURLs lists PR URLs worth asking GitHub about: not known to be
 // terminal (MERGED/CLOSED never change again) and not checked since
-// staleBefore (unix ms). Most recently active first, so a rate-limited
-// refresher spends its budget on the work the user is looking at.
+// staleBefore (unix ms).
+//
+// Never-checked and longest-unchecked first, so a refresher capped at a few
+// URLs per run rotates through the whole set instead of re-asking about the
+// same handful; ties (notably the all-unchecked first run) go to the most
+// recently active, the work the user is looking at.
 func (d *DB) DistinctOpenPRURLs(staleBefore int64) ([]string, error) {
 	rows, err := d.sql.Query(`
 		SELECT pr_url FROM sessions
@@ -54,7 +58,7 @@ func (d *DB) DistinctOpenPRURLs(staleBefore int64) ([]string, error) {
 		   AND COALESCE(pr_state,'') NOT IN ('MERGED','CLOSED')
 		   AND (pr_checked_at IS NULL OR pr_checked_at < ?)
 		 GROUP BY pr_url
-		 ORDER BY MAX(last_seen) DESC`, staleBefore)
+		 ORDER BY MAX(COALESCE(pr_checked_at,0)) ASC, MAX(last_seen) DESC`, staleBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +72,18 @@ func (d *DB) DistinctOpenPRURLs(staleBefore int64) ([]string, error) {
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// MarkPRChecked stamps pr_checked_at on every session linking url without
+// changing what is known about the PR. For a URL GitHub will not answer for
+// (deleted repo, no access, not a GitHub PR at all): without the stamp it
+// stays the stalest URL forever and eats the refresher's budget every run.
+func (d *DB) MarkPRChecked(url string, checkedAt int64) error {
+	if _, err := d.sql.Exec(
+		`UPDATE sessions SET pr_checked_at=? WHERE pr_url=?`, checkedAt, url); err != nil {
+		return fmt.Errorf("mark pr checked %s: %w", url, err)
+	}
+	return nil
 }
 
 // SetFeature links one session to a workspace feature and task. "" clears.

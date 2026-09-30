@@ -89,6 +89,7 @@ func cmdScan(verbose bool) int {
 	updated := refreshTranscripts(db, verbose)
 
 	indexPrompts(db, verbose)
+	refreshPRs(db, verbose)
 
 	if verbose || crashed > 0 || vanished > 0 {
 		fmt.Printf("boot=%s live=%d vanished=%d transcripts_updated=%d\n",
