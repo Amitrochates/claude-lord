@@ -77,7 +77,7 @@ func cmdRestore(args []string) int {
 		return 1
 	}
 	if printOnly {
-		fmt.Printf("cd %s && claude --resume %s\n", shellQuote(sel.Cwd), sel.SessionID)
+		printResumeLine(sel)
 		return 0
 	}
 	return execResume(sel)
@@ -104,23 +104,28 @@ func pick(list []ledger.Session, target string) (ledger.Session, bool) {
 // signal handling, and Ctrl-C / SIGWINCH route exactly as if the command had
 // been typed by hand.
 //
-// The chdir is mandatory and must be to the exact recorded cwd — verified that
-// `claude --resume <id>` from any other directory fails with "No conversation
-// found with session ID". (A worktree session does resume from its parent repo,
-// since lookup covers the repo plus its linked worktrees.)
+// The chdir is to the recorded cwd whenever it exists: that is where the
+// session's files are, and before Claude Code v2.1.223 `--resume <id>` only
+// searched the current project and its worktrees, failing with "No
+// conversation found" anywhere else. When the cwd is gone, resolveResumeDir
+// picks a stand-in and says so.
 func execResume(s ledger.Session) int {
-	if _, err := os.Stat(s.Cwd); err != nil {
-		fmt.Fprintln(os.Stderr, missingCwdHint(s))
+	dir, note, err := resolveResumeDir(s)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := syscall.Chdir(s.Cwd); err != nil {
+	if note != "" {
+		fmt.Fprintln(os.Stderr, note)
+	}
+	if err := syscall.Chdir(dir); err != nil {
 		fmt.Fprintln(os.Stderr, "chdir:", err)
 		return 1
 	}
 
 	// Exec'ing the binary directly deliberately bypasses the shell, and with it
 	// any user-defined `claude` function or alias that would otherwise shadow it.
-	err := syscall.Exec(claudePath(), []string{"claude", "--resume", s.SessionID}, os.Environ())
+	err = syscall.Exec(claudePath(), []string{"claude", "--resume", s.SessionID}, os.Environ())
 	fmt.Fprintln(os.Stderr, "exec:", err)
 	return 1
 }
@@ -177,8 +182,25 @@ func printScript(list []ledger.Session) {
 		if t := s.DisplayTitle(); t != "" {
 			fmt.Printf("# %s\n", t)
 		}
-		fmt.Printf("cd %s && claude --resume %s\n\n", shellQuote(s.Cwd), s.SessionID)
+		printResumeLine(s)
+		fmt.Println()
 	}
+}
+
+// printResumeLine emits one paste-able resume command, from the stand-in
+// directory if the recorded one is gone — commented out if there is none, so
+// a pasted script skips it rather than failing halfway.
+func printResumeLine(s ledger.Session) {
+	dir, note, err := resolveResumeDir(s)
+	if err != nil {
+		fmt.Printf("# cannot restore %s: cwd %s is gone\n# cd %s && claude --resume %s\n",
+			s.SessionID[:min(8, len(s.SessionID))], s.Cwd, shellQuote(s.Cwd), s.SessionID)
+		return
+	}
+	if note != "" {
+		fmt.Printf("# %s\n", note)
+	}
+	fmt.Printf("cd %s && claude --resume %s\n", shellQuote(dir), s.SessionID)
 }
 
 func shortLabel(s ledger.Session) string {
