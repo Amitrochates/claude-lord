@@ -44,7 +44,8 @@ func cmdScan(verbose bool) int {
 		fmt.Printf("detected reboot: %d session(s) marked crashed\n", crashed)
 	}
 
-	drainSpool(db)
+	ignore := ledger.IgnorePrefixes()
+	drainSpool(db, ignore)
 
 	live, err := claudefs.LiveSessions()
 	if err != nil {
@@ -70,6 +71,16 @@ func cmdScan(verbose bool) int {
 		if ls.StartedAt > 0 {
 			s.FirstSeen = ls.StartedAt
 		}
+		if ledger.IsEphemeral(ls.Cwd, ignore) {
+			// A throwaway session is never user-facing, not even while it runs.
+			// Recorded (so the row exists for MarkEphemeral to label) but
+			// already ended, and no git forks spent on a scratch directory.
+			s.State, s.Status = "ended", ""
+			if err := db.Touch(s); err != nil && verbose {
+				fmt.Fprintln(os.Stderr, "touch:", err)
+			}
+			continue
+		}
 		// Git resolution costs three forks, so only do it for rows that lack it.
 		if existing, err := db.Get(ls.SessionID); err != nil || existing.RepoRoot == "" {
 			ri := repo.Resolve(ls.Cwd)
@@ -93,7 +104,10 @@ func cmdScan(verbose bool) int {
 		fmt.Fprintln(os.Stderr, "mark vanished:", err)
 	}
 
-	// Idempotent repair of derived state: a no-op write once clean.
+	// Idempotent repairs of derived state: both are no-op writes once clean.
+	if _, err := db.MarkEphemeral(ignore); err != nil {
+		fmt.Fprintln(os.Stderr, "mark ephemeral:", err)
+	}
 	if _, err := db.RepairWorktreeFlags(); err != nil {
 		fmt.Fprintln(os.Stderr, "repair is_worktree:", err)
 	}
@@ -260,7 +274,7 @@ func markResumed(db *ledger.DB, sessionID string, lastMsgAt int64) {
 }
 
 // drainSpool applies hook payloads that could not be written at the time.
-func drainSpool(db *ledger.DB) {
+func drainSpool(db *ledger.DB, ignore []string) {
 	path := filepath.Join(filepath.Dir(ledger.DefaultPath()), "spool.jsonl")
 	f, err := os.Open(path)
 	if err != nil {
@@ -276,7 +290,7 @@ func drainSpool(db *ledger.DB) {
 			continue
 		}
 		id := gstr(ev, "session_id")
-		if id == "" {
+		if id == "" || ledger.IsEphemeral(gstr(ev, "cwd"), ignore) {
 			continue
 		}
 		_ = db.Touch(ledger.Session{

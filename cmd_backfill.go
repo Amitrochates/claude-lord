@@ -64,6 +64,7 @@ func cmdBackfill(verbose bool) int {
 		return ri
 	}
 
+	ignore := ledger.IgnorePrefixes()
 	cutoff := time.Now().Add(-parkedWindow).UnixMilli()
 	seen := map[string]bool{}
 	inserted := 0
@@ -83,6 +84,9 @@ func cmdBackfill(verbose bool) int {
 		}
 		if liveIDs[id] {
 			state = "live"
+		}
+		if ledger.IsEphemeral(h.Project, ignore) {
+			state = "ended"
 		}
 		// A session running right now is owned by this boot, which is what lets
 		// the scan demote it when it exits. Everything else stays boot-less.
@@ -154,7 +158,7 @@ func cmdBackfill(verbose bool) int {
 				s.Branch = ri.Branch
 			}
 			s.State = "ended"
-			if liveIDs[info.SessionID] {
+			if liveIDs[info.SessionID] && !ledger.IsEphemeral(cwd, ignore) {
 				s.State = "live"
 			}
 			st, err := os.Stat(p)
@@ -180,6 +184,10 @@ func cmdBackfill(verbose bool) int {
 				fmt.Fprintln(os.Stderr, "enrich:", err)
 			}
 		}
+	}
+
+	if _, err := db.MarkEphemeral(ignore); err != nil {
+		fmt.Fprintln(os.Stderr, "mark ephemeral:", err)
 	}
 
 	fmt.Printf("backfill: %d sessions, %d enriched from transcripts\n", inserted, enriched)

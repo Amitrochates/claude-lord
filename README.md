@@ -100,6 +100,7 @@ victim.
 | **Force reboot** | `last_boot_alive` ≠ current boot, prior boot not clean | **`crashed`** |
 | Clean reboot | as above, prior boot marked clean | `ended` (`shutdown`) |
 | Crashed, then resumed | a prompt in the transcript after the crash | `ended` (`resumed`) |
+| Throwaway cwd | cwd under a `CLAUDE_LORD_IGNORE` prefix | `ended` (`ephemeral`) |
 
 Every scan settles rows of *any* earlier boot, not just the one before — the
 verdict must not depend on wall-clock ordering, because on a machine whose RTC
@@ -151,6 +152,7 @@ and response, and `history.jsonl` already records every prompt durably.
 | `CLAUDE_DIR` | `~/.claude` | Claude Code's state directory |
 | `CLAUDE_BIN` | `~/.local/bin/claude`, else `$PATH` | Binary to exec on restore |
 | `CLAUDE_LORD_DB` | `~/.local/state/claude-lord/ledger.db` | Ledger location |
+| `CLAUDE_LORD_IGNORE` | `os.TempDir()` (`$TMPDIR`, else `/tmp`) | Colon-separated path prefixes whose sessions are throwaway (test fixtures, scratchpads): recorded as `ended`/`ephemeral`, never shown as live or crashed. Replaces the default; set it empty to ignore nothing |
 | `CLAUDE_LORD_TERMINAL` | the emulator you are running under, else the first one found | Terminal to open restored sessions in |
 
 ## Design notes

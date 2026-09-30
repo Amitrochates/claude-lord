@@ -1,6 +1,9 @@
 package ledger
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // is_worktree must survive writers that never resolved git, and follow the
 // roots when a writer did.
@@ -72,5 +75,64 @@ func TestRepairWorktreeFlags(t *testing.T) {
 	}
 	if n, _ := db.RepairWorktreeFlags(); n != 0 {
 		t.Errorf("second repair touched %d rows, want 0 (must be idempotent)", n)
+	}
+}
+
+func TestIsEphemeral(t *testing.T) {
+	pre := []string{"/tmp", "/var/scratch/"}
+	cases := []struct {
+		cwd  string
+		want bool
+	}{
+		{"/tmp", true},
+		{"/tmp/claude-1000/-home-x/abc/scratchpad/fixture", true},
+		{"/tmpfoo/project", false}, // component match, not string match
+		{"/var/scratch/x", true},
+		{"/home/u/tmp", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := IsEphemeral(c.cwd, pre); got != c.want {
+			t.Errorf("IsEphemeral(%q) = %v, want %v", c.cwd, got, c.want)
+		}
+	}
+}
+
+func TestIgnorePrefixesEnv(t *testing.T) {
+	t.Setenv("CLAUDE_LORD_IGNORE", "/a:: /b/ ")
+	if got := strings.Join(IgnorePrefixes(), ","); got != "/a,/b" {
+		t.Errorf("prefixes = %q", got)
+	}
+	t.Setenv("CLAUDE_LORD_IGNORE", "")
+	if got := IgnorePrefixes(); len(got) != 0 {
+		t.Errorf("empty override should ignore nothing, got %v", got)
+	}
+}
+
+func TestMarkEphemeral(t *testing.T) {
+	db := openTemp(t)
+	for id, cwd := range map[string]string{
+		"fix": "/tmp/x/scratchpad", "exact": "/tmp", "real": "/home/u/p", "lookalike": "/tmp_x/p",
+	} {
+		_ = db.Touch(Session{SessionID: id, Cwd: cwd, State: "live", Origin: "t"})
+	}
+	n, err := db.MarkEphemeral([]string{"/tmp"})
+	if err != nil || n != 2 {
+		t.Fatalf("marked %d (%v), want 2", n, err)
+	}
+	for id, want := range map[string]string{"fix": "ended/ephemeral", "exact": "ended/ephemeral",
+		"real": "live/", "lookalike": "live/"} {
+		got, _ := db.Get(id)
+		if s := got.State + "/" + got.EndReason; s != want {
+			t.Errorf("%s = %s, want %s", id, s, want)
+		}
+	}
+	// A later writer flipping it live again is re-settled; otherwise a no-op.
+	_ = db.Touch(Session{SessionID: "fix", State: "live", Origin: "hook"})
+	if n, _ := db.MarkEphemeral([]string{"/tmp"}); n != 1 {
+		t.Errorf("re-settle marked %d, want 1", n)
+	}
+	if n, _ := db.MarkEphemeral([]string{"/tmp"}); n != 0 {
+		t.Errorf("steady state marked %d, want 0", n)
 	}
 }
