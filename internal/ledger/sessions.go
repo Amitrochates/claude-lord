@@ -203,6 +203,14 @@ func scanRows(rows *sql.Rows) ([]Session, error) {
 // were alive under a previous boot and never received a clean shutdown.
 //
 // This is the query the whole product exists to answer.
+//
+// "Most recent" is one boot, not every unclean boot on record: crashed rows
+// persist until resumed or curated, so without the restriction a restore after
+// today's reboot would also replay victims of resets weeks ago. The victim
+// boot is picked by its rows' last_seen rather than boots.booted_at or
+// first_seen — those are read from the clock at power-on, which on this class
+// of machine can be wrong by months, whereas last_seen is written while the
+// session is running and the clock has long since been corrected.
 func (d *DB) CrashSet() ([]Session, error) {
 	boot, err := ReadBoot()
 	if err != nil {
@@ -212,8 +220,16 @@ func (d *DB) CrashSet() ([]Session, error) {
 		SELECT `+selectCols+`
 		  FROM sessions s LEFT JOIN user_data u USING(session_id)
 		 WHERE s.state = 'crashed'
-		   AND COALESCE(s.last_boot_alive,'') != ?
+		   AND s.last_boot_alive = (
+		         SELECT c.last_boot_alive
+		           FROM sessions c LEFT JOIN user_data cu USING(session_id)
+		          WHERE c.state = 'crashed'
+		            AND c.last_boot_alive IS NOT NULL
+		            AND c.last_boot_alive != ?
+		            AND cu.archived_at IS NULL AND cu.done_at IS NULL
+		          ORDER BY c.last_seen DESC LIMIT 1)
 		   AND u.archived_at IS NULL
+		   AND u.done_at IS NULL
 		 ORDER BY s.last_seen DESC`, boot.ID)
 	if err != nil {
 		return nil, fmt.Errorf("crash set: %w", err)
