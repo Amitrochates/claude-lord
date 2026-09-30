@@ -118,6 +118,8 @@ func cmdDoctor() int {
 	check("boots recorded", true,
 		fmt.Sprintf("%d — crash detection needs >=2 to ever fire", boots))
 
+	doctorIntegrations(db, check)
+
 	if fails == 0 {
 		fmt.Println("\nall checks passed")
 		return 0
