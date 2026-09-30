@@ -481,21 +481,36 @@ func runTaskLog(tmpl, task, msg string) tea.Cmd {
 	}
 }
 
-// expandTemplate substitutes {name} placeholders with shell-quoted values.
-// Quoting here, not in the template, is what makes a task id or log line
-// containing spaces, quotes or `$(...)` safe to pass through sh -c.
-func expandTemplate(tmpl string, vars map[string]string) string {
-	pairs := make([]string, 0, 2*len(vars))
+// expandTemplate turns {name} placeholders into references to environment
+// variables carrying the values, and returns those variables.
+//
+// The values never become shell source, so no task id or log line — quotes,
+// `$(...)`, backticks and all — can execute, whatever quoting surrounds the
+// placeholder. Splicing in single-quoted values instead was safe only for a
+// bare {msg}: the natural "{msg}" put them inside double quotes, where the
+// single quotes are literal and command substitution runs. A placeholder the
+// user already quoted has those quotes absorbed; one inside a longer
+// double-quoted string still works, because "a "$X" b" is one word.
+func expandTemplate(tmpl string, vars map[string]string) (string, []string) {
+	pairs := make([]string, 0, 6*len(vars))
+	env := make([]string, 0, len(vars))
 	for k, v := range vars {
-		pairs = append(pairs, "{"+k+"}", shellQuote(v))
+		name := "CLAUDE_LORD_" + strings.ToUpper(k)
+		ref := `"$` + name + `"`
+		// Quoted forms first: at each position the replacer tries its pairs
+		// in argument order.
+		pairs = append(pairs, `'{`+k+`}'`, ref, `"{`+k+`}"`, ref, "{"+k+"}", ref)
+		env = append(env, name+"="+v)
 	}
-	return strings.NewReplacer(pairs...).Replace(tmpl)
+	return strings.NewReplacer(pairs...).Replace(tmpl), env
 }
 
 func runTemplate(tmpl string, vars map[string]string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", expandTemplate(tmpl, vars))
+	script, env := expandTemplate(tmpl, vars)
+	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A grandchild holding stdout open would otherwise keep Wait blocked

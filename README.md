@@ -232,14 +232,20 @@ and response, and `history.jsonl` already records every prompt durably.
 | `CLAUDE_LORD_GH_BIN` | `gh` on `$PATH` | GitHub CLI used for PR status |
 | `CLAUDE_LORD_WORKSPACES` | unset (feature mapping off) | Colon-separated workspace roots; see [Integrating with a workspace tool](#integrating-with-a-workspace-tool) |
 | `CLAUDE_LORD_WORKSPACE_MARKER` | `.sesh` | Name of the optional `key=value` file inside each workspace |
-| `CLAUDE_LORD_TASK_CMD` | unset | Shell template run for the selected session's task; `{task}` is replaced by the task id, shell-quoted. The first 6 lines of stdout show under a "task" heading in the detail pane. 2s timeout, cached per task. |
-| `CLAUDE_LORD_TASK_LOG_CMD` | unset | Shell template run by `L`, with `{task}` and `{msg}` (the line you type), both shell-quoted |
+| `CLAUDE_LORD_TASK_CMD` | unset | Shell template run for the selected session's task; `{task}` stands for the task id. The first 6 lines of stdout show under a "task" heading in the detail pane. 2s timeout, cached per task. |
+| `CLAUDE_LORD_TASK_LOG_CMD` | unset | Shell template run by `L`, with `{task}` and `{msg}` (the line you type) |
 | `BROWSER` | `xdg-open` | What `o` opens PR links with |
 
 The task commands are how the picker talks to whatever tracks your work
 without knowing anything about it — for example
 `CLAUDE_LORD_TASK_CMD='mytasks show {task} --brief'`. Sessions get their task
 id from the workspace mapping; with neither variable set, nothing runs.
+
+Placeholders are never pasted into the command as text: each becomes a
+reference to an environment variable (`$CLAUDE_LORD_TASK`, `$CLAUDE_LORD_MSG`)
+holding the value, so nothing you type can run as shell code. Write them bare
+or in double quotes (`log {task} "{msg}"` and `"note: {msg}"` both work);
+inside a longer single-quoted string they stay literal.
 
 `y` copies with `wl-copy`, `xclip` or `xsel`, and falls back to an OSC 52
 escape (which most terminals, and tmux with `set-clipboard on`, turn into a

@@ -766,6 +766,22 @@ func TestTemplateQuoting(t *testing.T) {
 	if out != "T-1; echo pwned|it's $(done)" {
 		t.Errorf("got %q", out)
 	}
+	// A user who quotes the placeholder themselves — the natural way to write
+	// a message argument — must get the same value, and still no execution.
+	for _, tmpl := range []string{
+		`printf '%s|%s' "{task}" "{msg}"`,
+		`printf '%s|%s' '{task}' '{msg}'`,
+		`printf '%s|%s' "{task}" "{msg}"'' # {task}`,
+	} {
+		out, err := runTemplate(tmpl,
+			map[string]string{"task": "T-1; echo pwned", "msg": "it's $(echo pwned)`echo pwned`"}, time.Second)
+		if err != nil {
+			t.Fatalf("%s: %v", tmpl, err)
+		}
+		if out != "T-1; echo pwned|it's $(echo pwned)`echo pwned`" {
+			t.Errorf("%s: got %q", tmpl, out)
+		}
+	}
 	if _, err := runTemplate("sleep 5", nil, 100*time.Millisecond); err == nil ||
 		!strings.Contains(err.Error(), "timed out") {
 		t.Errorf("timeout not enforced: %v", err)
