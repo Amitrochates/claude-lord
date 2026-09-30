@@ -33,7 +33,8 @@ func cmdBackfill(verbose bool) int {
 	}
 	defer db.Close()
 
-	if _, _, err := db.EnsureBoot(); err != nil {
+	boot, _, err := db.EnsureBoot()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "boot check:", err)
 		return 1
 	}
@@ -63,6 +64,7 @@ func cmdBackfill(verbose bool) int {
 		return ri
 	}
 
+	ignore := ledger.IgnorePrefixes()
 	cutoff := time.Now().Add(-parkedWindow).UnixMilli()
 	seen := map[string]bool{}
 	inserted := 0
@@ -74,22 +76,38 @@ func cmdBackfill(verbose bool) int {
 		if h.LastMS >= cutoff {
 			state = "parked"
 		}
+		// A row the ledger already settled keeps its verdict. Re-deriving state
+		// from history recency turned crash victims back into 'parked' (with
+		// end_reason still 'crash') on every re-run, hiding them from restore.
+		if existing, err := db.Get(id); err == nil {
+			state = existing.State
+		}
 		if liveIDs[id] {
 			state = "live"
 		}
+		if ledger.IsEphemeral(h.Project, ignore) {
+			state = "ended"
+		}
+		// A session running right now is owned by this boot, which is what lets
+		// the scan demote it when it exits. Everything else stays boot-less.
+		bootID := ""
+		if state == "live" {
+			bootID = boot.ID
+		}
 		ri := resolve(h.Project)
 		if err := db.Touch(ledger.Session{
-			SessionID:    id,
-			Cwd:          h.Project,
-			RepoRoot:     ri.RepoRoot,
-			WorktreeRoot: ri.WorktreeRoot,
-			IsWorktree:   ri.IsWorktree,
-			Branch:       ri.Branch,
-			State:        state,
-			Origin:       "history",
-			FirstSeen:    h.LastMS,
-			LastSeen:     h.LastMS,
-			// last_boot_alive deliberately left empty.
+			SessionID:     id,
+			Cwd:           h.Project,
+			RepoRoot:      ri.RepoRoot,
+			WorktreeRoot:  ri.WorktreeRoot,
+			IsWorktree:    ri.IsWorktree,
+			Branch:        ri.Branch,
+			State:         state,
+			Origin:        "history",
+			FirstSeen:     h.LastMS,
+			LastSeen:      h.LastMS,
+			LastBootAlive: bootID,
+			// last_boot_alive deliberately left empty for anything not live.
 		}); err != nil {
 			failed++
 			if verbose {
@@ -140,7 +158,7 @@ func cmdBackfill(verbose bool) int {
 				s.Branch = ri.Branch
 			}
 			s.State = "ended"
-			if liveIDs[info.SessionID] {
+			if liveIDs[info.SessionID] && !ledger.IsEphemeral(cwd, ignore) {
 				s.State = "live"
 			}
 			st, err := os.Stat(p)
@@ -168,6 +186,9 @@ func cmdBackfill(verbose bool) int {
 		}
 	}
 
+	if _, err := db.MarkEphemeral(ignore); err != nil {
+		fmt.Fprintln(os.Stderr, "mark ephemeral:", err)
+	}
 	indexPrompts(db, verbose)
 
 	fmt.Printf("backfill: %d sessions, %d enriched from transcripts\n", inserted, enriched)

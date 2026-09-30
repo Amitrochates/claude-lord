@@ -32,11 +32,20 @@ func cmdScan(verbose bool) int {
 		fmt.Fprintln(os.Stderr, "boot check:", err)
 		return 1
 	}
+	// EnsureBoot settles leftovers only on the first sighting of a boot; this
+	// catches anything that pass missed (see SettleStaleBoots for how that
+	// happened) and costs one indexed SELECT when there is nothing to do.
+	if n, err := db.SettleStaleBoots(boot.ID); err != nil {
+		fmt.Fprintln(os.Stderr, "settle stale boots:", err)
+	} else {
+		crashed += n
+	}
 	if crashed > 0 {
 		fmt.Printf("detected reboot: %d session(s) marked crashed\n", crashed)
 	}
 
-	drainSpool(db)
+	ignore := ledger.IgnorePrefixes()
+	drainSpool(db, ignore)
 
 	live, err := claudefs.LiveSessions()
 	if err != nil {
@@ -62,6 +71,16 @@ func cmdScan(verbose bool) int {
 		if ls.StartedAt > 0 {
 			s.FirstSeen = ls.StartedAt
 		}
+		if ledger.IsEphemeral(ls.Cwd, ignore) {
+			// A throwaway session is never user-facing, not even while it runs.
+			// Recorded (so the row exists for MarkEphemeral to label) but
+			// already ended, and no git forks spent on a scratch directory.
+			s.State, s.Status = "ended", ""
+			if err := db.Touch(s); err != nil && verbose {
+				fmt.Fprintln(os.Stderr, "touch:", err)
+			}
+			continue
+		}
 		// Git resolution costs three forks, so only do it for rows that lack it.
 		if existing, err := db.Get(ls.SessionID); err != nil || existing.RepoRoot == "" {
 			ri := repo.Resolve(ls.Cwd)
@@ -85,6 +104,14 @@ func cmdScan(verbose bool) int {
 		fmt.Fprintln(os.Stderr, "mark vanished:", err)
 	}
 
+	// Idempotent repairs of derived state: both are no-op writes once clean.
+	if _, err := db.MarkEphemeral(ignore); err != nil {
+		fmt.Fprintln(os.Stderr, "mark ephemeral:", err)
+	}
+	if _, err := db.RepairWorktreeFlags(); err != nil {
+		fmt.Fprintln(os.Stderr, "repair is_worktree:", err)
+	}
+
 	// Refresh title/goal for anything whose transcript grew.
 	updated := refreshTranscripts(db, verbose)
 
@@ -97,9 +124,22 @@ func cmdScan(verbose bool) int {
 	return 0
 }
 
+// markVanished ends every row the ledger believes is running but the registry
+// no longer vouches for. liveIDs holds only entries whose pid AND procStart
+// validated, so a registry file left behind by a killed process — or a pid
+// since reused by something else — demotes its row exactly like a missing one.
+//
+// A 'live' row with no boot at all is in scope too: backfill writes such rows
+// for sessions it saw running, without a boot, and the boot-scoped query below
+// could never reach them — they stayed live forever. (Parked rows without a
+// boot are history, not claims of liveness, and are left alone.) Rows under an
+// older boot are SettleStaleBoots' job, not this one's: their verdict depends
+// on how that boot ended.
 func markVanished(db *ledger.DB, bootID string, liveIDs map[string]bool) (int, error) {
 	rows, err := db.SQL().Query(
-		`SELECT session_id FROM sessions WHERE state IN ('live','parked') AND last_boot_alive=?`,
+		`SELECT session_id FROM sessions
+		  WHERE (state IN ('live','parked') AND last_boot_alive=?)
+		     OR (state = 'live' AND last_boot_alive IS NULL)`,
 		bootID)
 	if err != nil {
 		return 0, err
@@ -198,13 +238,45 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 			info.Title, info.Goal, info.GoalAt, info.GoalAt,
 			info.LastMsg, info.LastMsgAt, info.LastMsgAt, info.PRUrl,
 			info.Branch, p, info.SessionID)
+		markResumed(db, info.SessionID, info.LastMsgAt)
 		updated++
 	}
 	return updated
 }
 
+// resumeGrace separates "typed just before the crash" from "typed after it".
+// A crashed row's ended_at is its boot's last heartbeat, which can trail the
+// real moment of death by up to a scan interval, so a prompt stamped slightly
+// after ended_at is still pre-crash. Five minutes is well past that and still
+// shorter than any real reboot-and-resume.
+const resumeGrace = 5 * 60 * 1000
+
+// markResumed retires a crash verdict once the session has provably been used
+// again: a human prompt in its transcript newer than the crash.
+//
+// A resume under the same sessionId usually shows up in the registry and the
+// row simply goes live again. But a resume the scan never saw live — short,
+// between ticks, no hooks installed — would leave the row 'crashed' and keep
+// offering to restore work the user already restored. The transcript is the
+// durable witness.
+func markResumed(db *ledger.DB, sessionID string, lastMsgAt int64) {
+	if lastMsgAt <= 0 {
+		return
+	}
+	res, err := db.SQL().Exec(`
+		UPDATE sessions SET state='ended', end_reason='resumed', status=NULL
+		 WHERE session_id=? AND state='crashed' AND ? > COALESCE(ended_at,0) + ?`,
+		sessionID, lastMsgAt, resumeGrace)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		_ = db.LogEvent(sessionID, "", "crash_resumed", "prompt after crash in transcript")
+	}
+}
+
 // drainSpool applies hook payloads that could not be written at the time.
-func drainSpool(db *ledger.DB) {
+func drainSpool(db *ledger.DB, ignore []string) {
 	path := filepath.Join(filepath.Dir(ledger.DefaultPath()), "spool.jsonl")
 	f, err := os.Open(path)
 	if err != nil {
@@ -220,7 +292,7 @@ func drainSpool(db *ledger.DB) {
 			continue
 		}
 		id := gstr(ev, "session_id")
-		if id == "" {
+		if id == "" || ledger.IsEphemeral(gstr(ev, "cwd"), ignore) {
 			continue
 		}
 		_ = db.Touch(ledger.Session{

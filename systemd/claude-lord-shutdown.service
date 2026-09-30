@@ -1,18 +1,27 @@
 [Unit]
 Description=claude-lord: record a clean shutdown
-# Ordered before shutdown so a DELIBERATE reboot is distinguishable from a
-# force reboot. Without this every reboot looks like a crash — which is the
-# safe failure direction (over-offering restore beats losing work), so this is
-# polish rather than a requirement.
-DefaultDependencies=no
-Before=shutdown.target
-Conflicts=reboot.target
+# Lets a DELIBERATE reboot be told apart from a force reboot. Without it every
+# reboot looks like a crash — the safe failure direction (over-offering restore
+# beats losing work), so this is polish rather than a requirement.
+#
+# The work is in ExecStop, which the user manager runs when it tears down —
+# the one hook a user unit reliably gets at shutdown. Default dependencies are
+# kept on purpose: they add Conflicts=/Before=shutdown.target, which is what
+# makes the manager actually stop (and so ExecStop) this unit on its way out.
+# The previous DefaultDependencies=no + Before=shutdown.target +
+# Conflicts=reboot.target was system-unit vocabulary; reboot.target does not
+# exist in a user manager.
+#
+# The catch: the user manager also stops at a plain logout, while the machine
+# stays up. ExecStart therefore REVOKES the mark whenever the manager comes back
+# under the same boot — otherwise one logout would label a later force reboot
+# "clean" and hide every session it killed. The leading '-' keeps a failing
+# ExecStart from leaving the unit failed, since a failed unit never runs ExecStop.
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# Nothing to do on start; the work happens on stop, i.e. at shutdown.
-ExecStart=/bin/true
+ExecStart=-%h/.local/bin/claude-lord unmark-clean-shutdown
 ExecStop=%h/.local/bin/claude-lord mark-clean-shutdown
 TimeoutStopSec=10
 

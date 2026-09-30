@@ -57,6 +57,11 @@ func runHook() {
 	}
 	event := gstr(ev, "hook_event_name")
 	cwd := gstr(ev, "cwd")
+	if ledger.IsEphemeral(cwd, ledger.IgnorePrefixes()) {
+		// Throwaway session (test fixture, scratchpad): not worth even the one
+		// write. If it runs long enough the scan records it, already ended.
+		return
+	}
 
 	db, err := ledger.Open(ledger.DefaultPath())
 	if err != nil {

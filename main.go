@@ -28,6 +28,7 @@ const usage = `claude-lord — keep track of parallel Claude Code sessions
   claude-lord hook                     hook entrypoint (reads JSON on stdin)
   claude-lord doctor                   verify assumptions about Claude Code's layout
   claude-lord mark-clean-shutdown      record a deliberate shutdown
+  claude-lord unmark-clean-shutdown    revoke it (user manager restarted, e.g. after logout)
 `
 
 func main() { os.Exit(run()) }
@@ -59,13 +60,17 @@ func run() int {
 		return cmdList(args)
 	case "doctor":
 		return cmdDoctor()
-	case "mark-clean-shutdown":
+	case "mark-clean-shutdown", "unmark-clean-shutdown":
 		db, err := ledger.Open(ledger.DefaultPath())
 		if err != nil {
 			return 1
 		}
 		defer db.Close()
-		if err := db.MarkCleanShutdown(); err != nil {
+		mark := db.MarkCleanShutdown
+		if os.Args[1] == "unmark-clean-shutdown" {
+			mark = db.UnmarkCleanShutdown
+		}
+		if err := mark(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
