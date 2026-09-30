@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -72,6 +73,20 @@ func cmdRestore(args []string) int {
 	}
 
 	sel, ok := pick(list, target)
+	if !ok {
+		// A number indexes the list just printed, but an id is global: the
+		// picker, `list` and `search` all show sessions older than the 40
+		// rows above, and their ids must restore too.
+		if _, numErr := strconv.Atoi(target); numErr != nil {
+			if id, err := db.ResolveID(target); err == nil {
+				sel, err = db.Get(id)
+				ok = err == nil
+			} else if errors.Is(err, ledger.ErrAmbiguous) {
+				fmt.Fprintf(os.Stderr, "ambiguous session id: %s\n", target)
+				return 1
+			}
+		}
+	}
 	if !ok {
 		fmt.Fprintf(os.Stderr, "no such session: %s\n", target)
 		return 1
