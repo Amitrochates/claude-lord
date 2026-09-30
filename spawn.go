@@ -268,3 +268,44 @@ func shellJoin(argv []string) string {
 	}
 	return strings.Join(out, " ")
 }
+
+// spawnShell opens the user's shell in dir, in a new window. It is the "let me
+// look around before resuming" action, so it needs no session at all.
+func spawnShell(dir string) (string, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return "", fmt.Errorf("directory no longer exists: %s", dir)
+	}
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		sh = "/bin/sh"
+	}
+	return spawnIn(dir, []string{sh})
+}
+
+// spawnIn runs argv in dir in a new window — a multiplexer window when inside
+// one, else a new OS window — and returns the name of whatever hosted it.
+// spawnResume predates it and still spells the same steps out inline.
+func spawnIn(dir string, argv []string) (string, error) {
+	if os.Getenv("TMUX") != "" {
+		if p, err := lookPath("tmux"); err == nil {
+			return "tmux", start(p, append([]string{"new-window", "-c", dir, "--"}, argv...), dir)
+		}
+	}
+	if os.Getenv("ZELLIJ") != "" {
+		if p, err := lookPath("zellij"); err == nil {
+			return "zellij", start(p, append([]string{"run", "--cwd", dir, "--"}, argv...), dir)
+		}
+	}
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return "", fmt.Errorf("no display and no multiplexer — nowhere to open a window")
+	}
+	spec, ok := terminalSpec()
+	if !ok {
+		return "", fmt.Errorf("no terminal emulator found; set CLAUDE_LORD_TERMINAL")
+	}
+	p, err := lookPath(spec.bin)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", spec.bin, err)
+	}
+	return baseName(spec.bin), start(p, spec.args(dir, argv), dir)
+}

@@ -17,12 +17,22 @@ import (
 const usage = `claude-lord — keep track of parallel Claude Code sessions
 
   claude-lord                          interactive picker (grouped by repo)
-  claude-lord ui [state]                same, pre-filtered (live|crashed|parked)
+  claude-lord ui [filter]              same, pre-filtered
+                                       (crashed|live|parked|ended|done|archived)
   claude-lord restore --last-crash     list sessions lost to the last reboot
   claude-lord restore <n>              cd + resume that session
   claude-lord restore --last-crash --print
                                        emit a paste-able restore script
-  claude-lord list [state]             list tracked sessions
+  claude-lord list [query...] [--json] [--all] [--limit N]
+                                       list sessions matching a query
+                                       (e.g. pr:merged age:>7d repo:api)
+  claude-lord search <text...> [--json] which session was that prompt in?
+  claude-lord show <id> [--json]       everything the ledger knows about one
+  claude-lord rename <id> <title...>   name a session ("" restores the AI title)
+  claude-lord note <id> <text...>      set its note (- reads stdin, none clears)
+  claude-lord done|undone <id>...      mark finished, or not
+  claude-lord archive|unarchive <id>...
+                                       hide from the default views, or restore
   claude-lord scan [-v]                reconcile ledger against reality
   claude-lord backfill [-v]            seed the ledger from existing history
   claude-lord hook                     hook entrypoint (reads JSON on stdin)
@@ -61,6 +71,16 @@ func run() int {
 		return cmdList(args)
 	case "busy":
 		return cmdBusy(args)
+	case "search":
+		return cmdSearch(args)
+	case "show":
+		return cmdShow(args)
+	case "rename":
+		return cmdRename(args)
+	case "note":
+		return cmdNote(args)
+	case "done", "undone", "archive", "unarchive":
+		return cmdFlag(os.Args[1], args)
 	case "doctor":
 		return cmdDoctor()
 	case "mark-clean-shutdown", "unmark-clean-shutdown":
@@ -85,33 +105,6 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n%s", os.Args[1], usage)
 		return 2
 	}
-}
-
-func cmdList(args []string) int {
-	state := ""
-	for _, a := range args {
-		if a != "" && a[0] != '-' {
-			state = a
-		}
-	}
-	db, err := ledger.Open(ledger.DefaultPath())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "open ledger:", err)
-		return 1
-	}
-	defer db.Close()
-
-	list, err := db.List(state, 60)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if len(list) == 0 {
-		fmt.Println("ledger is empty. run `claude-lord backfill` first.")
-		return 0
-	}
-	printList(list, false)
-	return 0
 }
 
 func hasFlag(args []string, f string) bool {
