@@ -38,7 +38,7 @@ func runRename(db *ledger.DB, args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, err)
 		return 1
 	}
-	fmt.Fprintf(out, "%s  %s\n", id[:min(8, len(id))], s.DisplayTitle())
+	fmt.Fprintf(out, "%s  %s\n", shortID(id), s.DisplayTitle())
 	return 0
 }
 
@@ -72,9 +72,9 @@ func runNote(db *ledger.DB, args []string, in io.Reader, out, errw io.Writer) in
 		return 1
 	}
 	if strings.TrimSpace(text) == "" {
-		fmt.Fprintf(out, "%s  note cleared\n", id[:min(8, len(id))])
+		fmt.Fprintf(out, "%s  note cleared\n", shortID(id))
 	} else {
-		fmt.Fprintf(out, "%s  note saved\n", id[:min(8, len(id))])
+		fmt.Fprintf(out, "%s  note saved\n", shortID(id))
 	}
 	return 0
 }

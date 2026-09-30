@@ -224,7 +224,7 @@ func printResumeLine(s ledger.Session) {
 	dir, note, err := resolveResumeDir(s)
 	if err != nil {
 		fmt.Printf("# cannot restore %s: cwd %s is gone\n# cd %s && claude --resume %s\n",
-			s.SessionID[:min(8, len(s.SessionID))], s.Cwd, shellQuote(s.Cwd), s.SessionID)
+			shortID(s.SessionID), s.Cwd, shellQuote(s.Cwd), s.SessionID)
 		return
 	}
 	if note != "" {

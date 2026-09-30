@@ -320,7 +320,7 @@ func runSearch(db *ledger.DB, args []string, out, errw io.Writer) int {
 		if r.hit.Count > 1 {
 			n = fmt.Sprintf("  (%d prompts)", r.hit.Count)
 		}
-		fmt.Fprintf(out, "%s  %-5s %s%s\n", r.s.SessionID[:min(8, len(r.s.SessionID))],
+		fmt.Fprintf(out, "%s  %-5s %s%s\n", shortID(r.s.SessionID),
 			age(r.s.LastSeen), r.s.DisplayTitle(), n)
 		fmt.Fprintf(out, "          %s\n", tildeHome(r.s.Cwd))
 		fmt.Fprintf(out, "          » %s\n\n", r.hit.Snippet)

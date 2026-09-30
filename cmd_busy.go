@@ -91,7 +91,7 @@ func cmdBusy(args []string) int {
 			if t == "" {
 				t = h.Name
 			}
-			fmt.Printf("  %s  pid %-7d %-5s %s  %s\n", h.SessionID[:min(8, len(h.SessionID))],
+			fmt.Printf("  %s  pid %-7d %-5s %s  %s\n", shortID(h.SessionID),
 				h.PID, h.Status, tildeHome(h.Cwd), t)
 		}
 	}
