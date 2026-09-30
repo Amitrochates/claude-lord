@@ -70,14 +70,41 @@ func (d *DB) Close() error { return d.sql.Close() }
 func (d *DB) SQL() *sql.DB { return d.sql }
 
 func (d *DB) migrate() error {
+	if err := d.migrateTables(); err != nil {
+		return err
+	}
+	// After the numbered migrations, because the prompt index is defined over
+	// a table that v4 creates.
+	d.HasFTS = d.setupFTS()
+	return nil
+}
+
+// setupFTS creates the optional full-text index and reports whether it is
+// usable. FTS5 is a compile-time option: degrade instead of failing.
+func (d *DB) setupFTS() bool {
+	var existed int
+	_ = d.sql.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE name='prompts_fts'`).Scan(&existed)
+	for _, stmt := range schemaFTS {
+		if _, err := d.sql.Exec(stmt); err != nil {
+			return false
+		}
+	}
+	// A freshly created index over an already-populated prompts table (FTS5
+	// arrived after the prompts did) would silently miss every existing row.
+	// 'rebuild' re-reads the content table; on an empty table it is free.
+	if existed == 0 {
+		if _, err := d.sql.Exec(`INSERT INTO prompts_fts(prompts_fts) VALUES('rebuild')`); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *DB) migrateTables() error {
 	if _, err := d.sql.Exec(schemaV1); err != nil {
 		return fmt.Errorf("apply schema v1: %w", err)
 	}
-	// FTS5 is a compile-time option. Degrade instead of failing.
-	if _, err := d.sql.Exec(schemaFTS); err == nil {
-		d.HasFTS = true
-	}
-
 	var v string
 	err := d.sql.QueryRow(`SELECT value FROM schema_meta WHERE key='version'`).Scan(&v)
 	switch {

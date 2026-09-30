@@ -31,6 +31,22 @@ type Session struct {
 	EndReason     string
 	Origin        string
 	Notes         string
+
+	// Derived from GitHub for PRUrl; see SetPRByURL. Empty until checked.
+	PRState     string // OPEN|MERGED|CLOSED|""
+	PRReview    string // APPROVED|CHANGES_REQUESTED|REVIEW_REQUIRED|""
+	PRDraft     bool
+	PRCheckedAt int64 // unix ms of the last successful check; 0 = never
+
+	// Derived workspace linkage; see SetFeature.
+	Feature string
+	Task    string
+
+	// User-curated, from user_data. DoneAt is a timestamp because "when did I
+	// finish this" is worth keeping; Archived is a bool because nothing reads
+	// the archive time back.
+	DoneAt   int64
+	Archived bool
 }
 
 // DisplayTitle prefers a user-supplied name over the AI-generated one; the
@@ -145,24 +161,31 @@ const selectCols = `
 	COALESCE(s.pr_url,''), COALESCE(s.session_name,''),
 	s.state, COALESCE(s.status,''), COALESCE(s.pid,0), COALESCE(s.proc_start,''),
 	COALESCE(s.last_boot_alive,''), s.first_seen, s.last_seen,
-	COALESCE(s.ended_at,0), COALESCE(s.end_reason,''), s.origin, COALESCE(u.notes,'')`
+	COALESCE(s.ended_at,0), COALESCE(s.end_reason,''), s.origin, COALESCE(u.notes,''),
+	COALESCE(s.pr_state,''), COALESCE(s.pr_review,''), COALESCE(s.pr_draft,0),
+	COALESCE(s.pr_checked_at,0), COALESCE(s.feature,''), COALESCE(s.task,''),
+	COALESCE(u.done_at,0), u.archived_at IS NOT NULL`
 
 func scanRows(rows *sql.Rows) ([]Session, error) {
 	defer rows.Close()
 	var out []Session
 	for rows.Next() {
 		var s Session
-		var isWT int
+		var isWT, draft, archived int
 		if err := rows.Scan(
 			&s.SessionID, &s.Cwd, &s.RepoRoot, &s.WorktreeRoot, &isWT,
 			&s.Branch, &s.Title, &s.UserTitle, &s.Goal, &s.LastMsg, &s.LastMsgAt,
 			&s.PRUrl, &s.SessionName,
 			&s.State, &s.Status, &s.PID, &s.ProcStart, &s.LastBootAlive,
 			&s.FirstSeen, &s.LastSeen, &s.EndedAt, &s.EndReason, &s.Origin, &s.Notes,
+			&s.PRState, &s.PRReview, &draft, &s.PRCheckedAt, &s.Feature, &s.Task,
+			&s.DoneAt, &archived,
 		); err != nil {
 			return nil, err
 		}
 		s.IsWorktree = isWT == 1
+		s.PRDraft = draft == 1
+		s.Archived = archived == 1
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -190,27 +213,63 @@ func (d *DB) CrashSet() ([]Session, error) {
 	return scanRows(rows)
 }
 
-// List returns sessions filtered by state, newest first. Empty state = all.
-func (d *DB) List(state string, limit int) ([]Session, error) {
-	if limit <= 0 {
-		limit = 100
-	}
+// ListOpts selects sessions for ListWith.
+type ListOpts struct {
+	// State filters on lifecycle state; "" = all. The user-curated states
+	// "done" and "archived" live in user_data rather than sessions.state, so
+	// they are translated here instead of silently matching nothing.
+	State string
+	// IncludeArchived keeps archived sessions in the result. Implied by
+	// State == "archived".
+	IncludeArchived bool
+	// Limit caps the row count; 0 = no limit.
+	Limit int
+}
+
+// ListWith returns sessions matching o, most recently active first.
+//
+// There is no default cap. A silent limit is how "my session is gone" bugs are
+// born: the row exists, it is just the 501st, and nothing on screen says so.
+// A few thousand rows is a few hundred KB — cheaper than the confusion.
+func (d *DB) ListWith(o ListOpts) ([]Session, error) {
 	q := `SELECT ` + selectCols + `
 	        FROM sessions s LEFT JOIN user_data u USING(session_id)
-	       WHERE u.archived_at IS NULL`
-	args := []any{}
-	if state != "" {
+	       WHERE 1=1`
+	var args []any
+	switch o.State {
+	case "":
+	case "archived":
+		q += ` AND u.archived_at IS NOT NULL`
+	case "done":
+		q += ` AND u.done_at IS NOT NULL`
+	default:
 		q += ` AND s.state = ?`
-		args = append(args, state)
+		args = append(args, o.State)
 	}
-	q += ` ORDER BY s.last_seen DESC LIMIT ?`
-	args = append(args, limit)
+	if !o.IncludeArchived && o.State != "archived" {
+		q += ` AND u.archived_at IS NULL`
+	}
+	q += ` ORDER BY s.last_seen DESC`
+	if o.Limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, o.Limit)
+	}
 
 	rows, err := d.sql.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
 	return scanRows(rows)
+}
+
+// List returns unarchived sessions filtered by state, newest first. Empty
+// state = all; limit <= 0 = no limit. Kept for existing callers; new code
+// should use ListWith.
+func (d *DB) List(state string, limit int) ([]Session, error) {
+	if limit < 0 {
+		limit = 0
+	}
+	return d.ListWith(ListOpts{State: state, Limit: limit})
 }
 
 // Get fetches one session by id.

@@ -132,3 +132,83 @@ func TestParserVersionDefaultIsNotAReadVersion(t *testing.T) {
 		t.Errorf("parser_version default = %d, want 0", pv)
 	}
 }
+
+// A v3 database — the shape every existing install has — must pick up v4's
+// columns and tables without losing rows, and must shed the never-populated
+// sessions_fts in favour of the prompt index.
+func TestV3DatabaseUpgradesToV4(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Touch(Session{SessionID: "keep", Cwd: "/r", State: "ended", Origin: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	// Rewind to v3: strip everything v4 added and restore the v1 FTS table.
+	for _, stmt := range []string{
+		`DROP TABLE prompts_fts`,
+		`DROP TABLE prompts`,
+		`DROP TABLE prompt_watermark`,
+		`DROP INDEX idx_sessions_pr`,
+		`ALTER TABLE sessions DROP COLUMN pr_state`,
+		`ALTER TABLE sessions DROP COLUMN pr_review`,
+		`ALTER TABLE sessions DROP COLUMN pr_draft`,
+		`ALTER TABLE sessions DROP COLUMN pr_checked_at`,
+		`ALTER TABLE sessions DROP COLUMN feature`,
+		`ALTER TABLE sessions DROP COLUMN task`,
+		`ALTER TABLE user_data DROP COLUMN done_at`,
+		`INSERT INTO user_data(session_id, user_title, notes) VALUES('keep','mine','n')`,
+		`CREATE VIRTUAL TABLE sessions_fts USING fts5(session_id UNINDEXED, title, content='')`,
+		`UPDATE schema_meta SET value='3' WHERE key='version'`,
+	} {
+		if _, err := db.sql.Exec(stmt); err != nil {
+			t.Fatalf("rewind %q: %v", stmt, err)
+		}
+	}
+	db.Close()
+
+	db2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer db2.Close()
+	if got := version(t, db2); got != schemaLatest {
+		t.Fatalf("version = %d, want %d", got, schemaLatest)
+	}
+
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := db2.sql.QueryRow(q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM pragma_table_info('sessions')
+		WHERE name IN ('pr_state','pr_review','pr_draft','pr_checked_at','feature','task')`); n != 6 {
+		t.Errorf("sessions has %d of 6 new columns", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM pragma_table_info('user_data') WHERE name='done_at'`); n != 1 {
+		t.Error("user_data.done_at missing")
+	}
+	if n := count(`SELECT COUNT(*) FROM sqlite_master
+		WHERE name IN ('prompts','prompt_watermark','prompts_fts')`); n != 3 {
+		t.Errorf("found %d of 3 prompt tables", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM sqlite_master WHERE name='sessions_fts'`); n != 0 {
+		t.Error("sessions_fts should have been dropped")
+	}
+	if !db2.HasFTS {
+		t.Error("HasFTS = false on a build that has FTS5")
+	}
+
+	// Pre-existing rows survive, and the new columns read back as zero values.
+	got, err := db2.Get("keep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UserTitle != "mine" || got.Notes != "n" || got.PRDraft || got.DoneAt != 0 || got.Archived {
+		t.Errorf("upgraded row = %+v", got)
+	}
+}

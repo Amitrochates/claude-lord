@@ -146,20 +146,85 @@ const schemaV3 = `
 ALTER TABLE transcript_cache ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 0;
 `
 
+// Schema v4: curation, integrations, and a prompt index.
+//
+//   - pr_state / pr_review / pr_draft / pr_checked_at cache what GitHub says
+//     about pr_url. They are derived and refreshed on a schedule; checked_at
+//     (unix ms) is what lets the refresher skip URLs it looked at recently.
+//   - feature / task link a session to the workspace and task it belongs to.
+//     Also derived, written by whatever integration knows the mapping.
+//   - user_data.done_at is the user saying "this work is finished". Distinct
+//     from archived_at: done work is still worth seeing (it is the record of
+//     what shipped); archived work is noise the user wants out of the list.
+//   - prompts holds every human prompt from history.jsonl. The transcript
+//     parser only keeps the LAST message, so "which session did I ask about
+//     X in?" was unanswerable. prompt_watermark makes ingestion incremental.
+//
+// Both user_data and prompts are indexed by session_id, but prompts carries no
+// foreign key: history.jsonl routinely mentions sessions the ledger has never
+// seen (e.g. before backfill), and a prompt is worth keeping regardless.
+const schemaV4 = `
+ALTER TABLE sessions  ADD COLUMN pr_state      TEXT;
+ALTER TABLE sessions  ADD COLUMN pr_review     TEXT;
+ALTER TABLE sessions  ADD COLUMN pr_draft      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions  ADD COLUMN pr_checked_at INTEGER;
+ALTER TABLE sessions  ADD COLUMN feature       TEXT;
+ALTER TABLE sessions  ADD COLUMN task          TEXT;
+ALTER TABLE user_data ADD COLUMN done_at       INTEGER;
+
+CREATE INDEX IF NOT EXISTS idx_sessions_pr ON sessions(pr_url);
+
+CREATE TABLE IF NOT EXISTS prompts (
+  id         INTEGER PRIMARY KEY,   -- doubles as the FTS rowid
+  session_id TEXT    NOT NULL,
+  ts         INTEGER NOT NULL,      -- unix ms, from history.jsonl
+  text       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prompts_session ON prompts(session_id, ts);
+
+-- A single row: the prompt index mirrors exactly one file. If the path, inode
+-- or size says the file is not the one we were reading, the index is dropped
+-- and rebuilt from byte 0 — cheaper than reasoning about partial overlap.
+CREATE TABLE IF NOT EXISTS prompt_watermark (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  path       TEXT    NOT NULL,
+  inode      INTEGER NOT NULL,
+  size       INTEGER NOT NULL,      -- file size at last read (shrink detection)
+  read_to    INTEGER NOT NULL,      -- byte just past the last complete line
+  indexed_at INTEGER NOT NULL
+);
+`
+
 // migrations[i] upgrades a database at version i+1 to version i+2. Append
 // only; never edit an entry that has shipped — a database that already
 // recorded a version will never run it again, so an edit reaches only the
 // databases that did not need it.
-var migrations = []string{schemaV2, schemaV3}
+var migrations = []string{schemaV2, schemaV3, schemaV4}
 
 // schemaLatest is the version a freshly migrated database reports.
 var schemaLatest = len(migrations) + 1
 
 // FTS5 is optional: if the sqlite build lacks it, search degrades to LIKE
-// rather than the whole tool failing to start.
-const schemaFTS = `
-CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-  session_id UNINDEXED, title, goal, notes, git_branch, cwd,
-  content='', tokenize='unicode61'
-);
-`
+// rather than the whole tool failing to start. That is why none of this lives
+// in a numbered migration — a migration failure is fatal, and a missing
+// compile-time module must not be. It runs, idempotently, on every open.
+//
+// sessions_fts (v1) is dropped here. It was contentless and nothing ever wrote
+// to it, and it never should: session fields are a few hundred short rows that
+// the caller already holds in memory, so substring matching in Go is instant
+// and cannot drift out of sync with every Touch. The corpus that genuinely
+// needs an index is the prompt history — thousands of rows, megabytes of text.
+// Dropping a table that holds no data loses nothing, which is why this is the
+// one sanctioned exception to "never drop".
+//
+// prompts_fts is an EXTERNAL-content table over prompts: the text is stored
+// once, and IndexPrompts writes both tables in the same transaction. No
+// triggers, deliberately — a trigger referencing prompts_fts would make every
+// prompt insert fail on a build without FTS5 opening a database made by one
+// with it.
+var schemaFTS = []string{
+	`DROP TABLE IF EXISTS sessions_fts`,
+	`CREATE VIRTUAL TABLE IF NOT EXISTS prompts_fts USING fts5(
+	   text, content='prompts', content_rowid='id', tokenize='unicode61'
+	 )`,
+}
