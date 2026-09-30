@@ -99,6 +99,11 @@ victim.
 | Killed, machine stayed up | registry gone, `boot_id` unchanged | `ended` (`vanished`) |
 | **Force reboot** | `last_boot_alive` ≠ current boot, prior boot not clean | **`crashed`** |
 | Clean reboot | as above, prior boot marked clean | `ended` (`shutdown`) |
+| Crashed, then resumed | a prompt in the transcript after the crash | `ended` (`resumed`) |
+
+Every scan settles rows of *any* earlier boot, not just the one before — the
+verdict must not depend on wall-clock ordering, because on a machine whose RTC
+is wrong at power-on the first timestamps of a boot can be months off.
 
 Without the shutdown unit installed, a deliberate reboot is indistinguishable
 from a crash and shows as `crashed`. That's the safe failure direction:

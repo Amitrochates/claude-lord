@@ -82,7 +82,7 @@ func parseRegistryFile(path string) (LiveSession, bool) {
 //
 // Linux-only: depends on procfs.
 func ProcessAlive(pid int, wantProcStart string) (bool, error) {
-	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	raw, err := readProcStat(pid)
 	if err != nil {
 		return false, nil // not running
 	}
@@ -94,6 +94,12 @@ func ProcessAlive(pid int, wantProcStart string) (bool, error) {
 		return false, err
 	}
 	return got == wantProcStart, nil
+}
+
+// readProcStat is the one procfs read liveness depends on. A variable so tests
+// can model dead, live and PID-reused processes without spawning any.
+var readProcStat = func(pid int) ([]byte, error) {
+	return os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 }
 
 // starttimeField extracts field 22 from a /proc/<pid>/stat line.
