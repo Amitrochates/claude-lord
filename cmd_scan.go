@@ -88,6 +88,8 @@ func cmdScan(verbose bool) int {
 	// Refresh title/goal for anything whose transcript grew.
 	updated := refreshTranscripts(db, verbose)
 
+	indexPrompts(db, verbose)
+
 	if verbose || crashed > 0 || vanished > 0 {
 		fmt.Printf("boot=%s live=%d vanished=%d transcripts_updated=%d\n",
 			boot.ID[:8], len(live), vanished, updated)
@@ -240,4 +242,16 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// indexPrompts brings the prompt search index up to date. Search is a
+// convenience, so a failure here is reported, never fatal to the scan.
+func indexPrompts(db *ledger.DB, verbose bool) {
+	n, err := db.IndexPrompts(claudefs.HistoryPath())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "index prompts:", err)
+	}
+	if verbose {
+		fmt.Printf("prompts_indexed=%d\n", n)
+	}
 }

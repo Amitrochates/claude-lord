@@ -168,6 +168,8 @@ func cmdBackfill(verbose bool) int {
 		}
 	}
 
+	indexPrompts(db, verbose)
+
 	fmt.Printf("backfill: %d sessions, %d enriched from transcripts\n", inserted, enriched)
 	if failed > 0 {
 		// Never let write failures pass as success — that is how the foreign-key
