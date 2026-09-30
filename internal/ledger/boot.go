@@ -236,16 +236,32 @@ func settleStale(tx *sql.Tx, currentID string, now int64) (int64, error) {
 	return crashed, nil
 }
 
-// MarkCleanShutdown is invoked by a systemd unit ordered Before=shutdown.target.
-// Without it, a deliberate reboot is indistinguishable from a crash and
-// everything shows as crashed — which is the safe failure direction, so this
-// is polish rather than a requirement.
+// MarkCleanShutdown is the ExecStop of a user unit, so it runs whenever the
+// user manager stops — at shutdown, but ALSO at a plain logout. That is why
+// UnmarkCleanShutdown exists: the same unit's ExecStart revokes the mark when
+// the manager comes back up under the same boot. Without it, one logout early
+// in a boot would label a later force reboot as a clean shutdown and hide
+// every victim — the unsafe failure direction.
+//
+// Without the unit at all, a deliberate reboot is indistinguishable from a
+// crash and everything shows as crashed — the safe direction, so this is
+// polish rather than a requirement.
 func (d *DB) MarkCleanShutdown() error {
+	return d.setCleanShutdown(1)
+}
+
+// UnmarkCleanShutdown revokes MarkCleanShutdown for the current boot: the
+// user manager restarted, so the boot did not end.
+func (d *DB) UnmarkCleanShutdown() error {
+	return d.setCleanShutdown(0)
+}
+
+func (d *DB) setCleanShutdown(v int) error {
 	boot, err := ReadBoot()
 	if err != nil {
 		return err
 	}
-	_, err = d.sql.Exec(`UPDATE boots SET ended_cleanly=1, last_seen=? WHERE boot_id=?`,
-		NowMS(), boot.ID)
+	_, err = d.sql.Exec(`UPDATE boots SET ended_cleanly=?, last_seen=? WHERE boot_id=?`,
+		v, NowMS(), boot.ID)
 	return err
 }

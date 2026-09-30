@@ -38,7 +38,7 @@ claude-lord doctor        # verify every assumption about Claude Code's layout
 install -m644 systemd/claude-lord-*.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now claude-lord-scan.timer
-systemctl --user enable claude-lord-shutdown.service
+systemctl --user enable --now claude-lord-shutdown.service
 ```
 
 ## Use
@@ -109,6 +109,19 @@ is wrong at power-on the first timestamps of a boot can be months off.
 Without the shutdown unit installed, a deliberate reboot is indistinguishable
 from a crash and shows as `crashed`. That's the safe failure direction:
 over-offering restore beats silently dropping work.
+
+The shutdown unit records the clean stop in `ExecStop`, which the user manager
+runs as it tears down. It also tears down at a plain logout, so the unit's
+`ExecStart` revokes the mark when the manager comes back under the same boot —
+otherwise one logout would make a later force reboot look clean. After
+upgrading, reinstall it (the binary first, so `unmark-clean-shutdown` exists):
+
+```bash
+install -m755 claude-lord ~/.local/bin/
+install -m644 systemd/claude-lord-shutdown.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now claude-lord-shutdown.service
+```
 
 PID alone cannot prove liveness — PID reuse would resurrect dead sessions — so
 `/proc/<pid>/stat` field 22 (`procStart`) must also match the recorded value.

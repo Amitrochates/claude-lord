@@ -41,7 +41,9 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
   install -m644 systemd/claude-lord-shutdown.service "$UNIT_DIR/"
   systemctl --user daemon-reload
   systemctl --user enable --now claude-lord-scan.timer
-  systemctl --user enable claude-lord-shutdown.service
+  # --now matters: the work is in ExecStop, which only runs for a unit that is
+  # active. Enabling alone leaves this boot's shutdown unrecorded.
+  systemctl --user enable --now claude-lord-shutdown.service
   echo "    timer: $(systemctl --user is-active claude-lord-scan.timer)"
 else
   echo "==> systemd --user unavailable; run 'claude-lord scan' from cron or a"
