@@ -218,10 +218,15 @@ func scanRows(rows *sql.Rows) ([]Session, error) {
 // "Most recent" is one boot, not every unclean boot on record: crashed rows
 // persist until resumed or curated, so without the restriction a restore after
 // today's reboot would also replay victims of resets weeks ago. The victim
-// boot is picked by its rows' last_seen rather than boots.booted_at or
-// first_seen — those are read from the clock at power-on, which on this class
-// of machine can be wrong by months, whereas last_seen is written while the
-// session is running and the clock has long since been corrected.
+// boot is the unclean one with the latest heartbeat (boots.last_seen), rather
+// than by booted_at or first_seen — those are read from the clock at
+// power-on, which on this class of machine can be wrong by months, whereas the
+// heartbeat is written throughout the boot, long after the clock is corrected.
+//
+// The boot is chosen from the boots table, not from the crashed rows still
+// on record: once the last crash's victims are resumed or curated they stop
+// being crashed rows, and choosing among the rest would present an older
+// crash's leftovers as lost to the last reboot.
 func (d *DB) CrashSet() ([]Session, error) {
 	boot, err := ReadBoot()
 	if err != nil {
@@ -232,13 +237,9 @@ func (d *DB) CrashSet() ([]Session, error) {
 		  FROM sessions s LEFT JOIN user_data u USING(session_id)
 		 WHERE s.state = 'crashed'
 		   AND s.last_boot_alive = (
-		         SELECT c.last_boot_alive
-		           FROM sessions c LEFT JOIN user_data cu USING(session_id)
-		          WHERE c.state = 'crashed'
-		            AND c.last_boot_alive IS NOT NULL
-		            AND c.last_boot_alive != ?
-		            AND cu.archived_at IS NULL AND cu.done_at IS NULL
-		          ORDER BY c.last_seen DESC LIMIT 1)
+		         SELECT boot_id FROM boots
+		          WHERE boot_id != ? AND ended_cleanly = 0
+		          ORDER BY last_seen DESC LIMIT 1)
 		   AND u.archived_at IS NULL
 		   AND u.done_at IS NULL
 		 ORDER BY s.last_seen DESC`, boot.ID)
