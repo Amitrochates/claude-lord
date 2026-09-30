@@ -328,3 +328,38 @@ func TestDistinctOpenPRURLsRotatesAndMarkPRChecked(t *testing.T) {
 		t.Errorf("after mark = %s", got)
 	}
 }
+
+// A session that moves on to a new PR must not inherit the old one's GitHub
+// state: a MERGED badge would sit on the new, open PR, and since merged URLs
+// are never re-asked, it would stay wrong for good.
+func TestNewPRURLDropsOldPRState(t *testing.T) {
+	db := openTemp(t)
+	const old, next = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+	touch := func(url string) {
+		t.Helper()
+		if err := db.Touch(Session{SessionID: "s", Cwd: "/r", State: "ended", Origin: "t", PRUrl: url}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch(old)
+	if err := db.SetPRByURL(old, "MERGED", "APPROVED", true, 10); err != nil {
+		t.Fatal(err)
+	}
+	touch("")  // a caller that knows no PR changes nothing
+	touch(old) // nor does re-reporting the same one
+	if got := mustGet(t, db, "s"); got.PRState != "MERGED" || got.PRCheckedAt != 10 {
+		t.Fatalf("same URL lost its state: %+v", got)
+	}
+	touch(next)
+	got := mustGet(t, db, "s")
+	if got.PRUrl != next || got.PRState != "" || got.PRReview != "" || got.PRDraft || got.PRCheckedAt != 0 {
+		t.Errorf("new PR kept the old PR's state: %+v", got)
+	}
+	urls, err := db.DistinctOpenPRURLs(1 << 62)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(urls) != "["+next+"]" {
+		t.Errorf("new PR not queued for a check: %v", urls)
+	}
+}

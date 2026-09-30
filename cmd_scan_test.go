@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Amitrochates/claude-lord/internal/claudefs"
 	"github.com/Amitrochates/claude-lord/internal/ledger"
 )
 
@@ -87,5 +88,37 @@ func TestMarkResumed(t *testing.T) {
 				t.Errorf("= %s, want %s", s, c.want)
 			}
 		})
+	}
+}
+
+func TestEnrichSessionNewPRDropsOldState(t *testing.T) {
+	db := scanTestDB(t)
+	const old, next = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+	if err := db.Touch(ledger.Session{SessionID: "s", Cwd: "/r", State: "ended", Origin: "t", PRUrl: old}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetPRByURL(old, "MERGED", "APPROVED", false, 10); err != nil {
+		t.Fatal(err)
+	}
+	enrich := func(url string) ledger.Session {
+		t.Helper()
+		if err := enrichSession(db, "/t.jsonl", claudefs.TranscriptInfo{
+			SessionID: "s", Title: "T", Branch: "b", PRUrl: url}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := db.Get("s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := enrich(old); s.PRState != "MERGED" || s.Title != "T" || s.Branch != "b" {
+		t.Fatalf("same URL: %+v", s)
+	}
+	if s := enrich(""); s.PRUrl != old || s.PRState != "MERGED" {
+		t.Fatalf("no URL: %+v", s)
+	}
+	if s := enrich(next); s.PRUrl != next || s.PRState != "" || s.PRReview != "" || s.PRCheckedAt != 0 {
+		t.Errorf("new PR kept old state: %+v", s)
 	}
 }

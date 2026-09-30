@@ -224,26 +224,37 @@ func refreshTranscripts(db *ledger.DB, verbose bool) int {
 			fmt.Fprintln(os.Stderr, "cache:", err)
 		}
 
-		// Only enrich sessions we already track; do not invent rows here
-		// (backfill owns that, and it sets last_boot_alive correctly).
-		_, _ = db.SQL().Exec(`
-			UPDATE sessions SET
-				title       = COALESCE(NULLIF(?,''), title),
-				goal        = COALESCE(NULLIF(?,''), goal),
-				goal_at     = CASE WHEN ?>0 THEN ? ELSE goal_at END,
-				last_msg    = COALESCE(NULLIF(?,''), last_msg),
-				last_msg_at = CASE WHEN ?>0 THEN ? ELSE last_msg_at END,
-				pr_url      = COALESCE(NULLIF(?,''), pr_url),
-				git_branch  = COALESCE(NULLIF(?,''), git_branch),
-				transcript_path = ?
-			WHERE session_id = ?`,
-			info.Title, info.Goal, info.GoalAt, info.GoalAt,
-			info.LastMsg, info.LastMsgAt, info.LastMsgAt, info.PRUrl,
-			info.Branch, p, info.SessionID)
+		_ = enrichSession(db, p, info)
 		markResumed(db, info.SessionID, info.LastMsgAt)
 		updated++
 	}
 	return updated
+}
+
+// enrichSession copies what a transcript says onto the session's row.
+func enrichSession(db *ledger.DB, p string, info claudefs.TranscriptInfo) error {
+	// Only enrich sessions we already track; do not invent rows here
+	// (backfill owns that, and it sets last_boot_alive correctly).
+	_, err := db.SQL().Exec(`
+		UPDATE sessions SET
+			title       = COALESCE(NULLIF(?,''), title),
+			goal        = COALESCE(NULLIF(?,''), goal),
+			goal_at     = CASE WHEN ?>0 THEN ? ELSE goal_at END,
+			last_msg    = COALESCE(NULLIF(?,''), last_msg),
+			last_msg_at = CASE WHEN ?>0 THEN ? ELSE last_msg_at END,
+			pr_url      = COALESCE(NULLIF(?8,''), pr_url),
+			git_branch  = COALESCE(NULLIF(?,''), git_branch),
+			transcript_path = ?,
+			-- A new PR drops the old one's GitHub state; see Touch.
+			pr_state      = CASE WHEN ?8 != '' AND ?8 IS NOT pr_url THEN NULL ELSE pr_state END,
+			pr_review     = CASE WHEN ?8 != '' AND ?8 IS NOT pr_url THEN NULL ELSE pr_review END,
+			pr_draft      = CASE WHEN ?8 != '' AND ?8 IS NOT pr_url THEN 0 ELSE pr_draft END,
+			pr_checked_at = CASE WHEN ?8 != '' AND ?8 IS NOT pr_url THEN NULL ELSE pr_checked_at END
+		WHERE session_id = ?`,
+		info.Title, info.Goal, info.GoalAt, info.GoalAt,
+		info.LastMsg, info.LastMsgAt, info.LastMsgAt, info.PRUrl,
+		info.Branch, p, info.SessionID)
+	return err
 }
 
 // resumeGrace separates "typed just before the crash" from "typed after it".

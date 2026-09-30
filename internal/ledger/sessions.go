@@ -115,6 +115,17 @@ func (d *DB) Touch(s Session) error {
 			                       THEN excluded.last_msg_at
 			                       ELSE sessions.last_msg_at END,
 			pr_url          = COALESCE(NULLIF(excluded.pr_url,''),          sessions.pr_url),
+			-- GitHub's answer belongs to the URL it was asked about. A session
+			-- that moves on to a new PR must be re-asked, not keep (say) MERGED
+			-- from the old one — which, being terminal, is never re-checked.
+			pr_state        = CASE WHEN excluded.pr_url != '' AND excluded.pr_url IS NOT sessions.pr_url
+			                       THEN NULL ELSE sessions.pr_state END,
+			pr_review       = CASE WHEN excluded.pr_url != '' AND excluded.pr_url IS NOT sessions.pr_url
+			                       THEN NULL ELSE sessions.pr_review END,
+			pr_draft        = CASE WHEN excluded.pr_url != '' AND excluded.pr_url IS NOT sessions.pr_url
+			                       THEN 0 ELSE sessions.pr_draft END,
+			pr_checked_at   = CASE WHEN excluded.pr_url != '' AND excluded.pr_url IS NOT sessions.pr_url
+			                       THEN NULL ELSE sessions.pr_checked_at END,
 			session_name    = COALESCE(NULLIF(excluded.session_name,''),    sessions.session_name),
 			state           = excluded.state,
 			status          = excluded.status,
