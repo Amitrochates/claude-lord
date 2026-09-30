@@ -82,7 +82,13 @@ func (d *DB) Touch(s Session) error {
 			cwd             = COALESCE(NULLIF(excluded.cwd,''),             sessions.cwd),
 			repo_root       = COALESCE(NULLIF(excluded.repo_root,''),       sessions.repo_root),
 			worktree_root   = COALESCE(NULLIF(excluded.worktree_root,''),   sessions.worktree_root),
-			is_worktree     = excluded.is_worktree,
+			-- Derived, never copied: only a caller that resolved BOTH roots knows
+			-- anything about worktree-ness. Hooks, the transcript enricher and a
+			-- scan skipping git for an already-resolved row all send false, and
+			-- copying that blindly reset every worktree row to 0.
+			is_worktree     = CASE WHEN excluded.repo_root != '' AND excluded.worktree_root != ''
+			                       THEN excluded.worktree_root != excluded.repo_root
+			                       ELSE sessions.is_worktree END,
 			git_branch      = COALESCE(NULLIF(excluded.git_branch,''),      sessions.git_branch),
 			title           = COALESCE(NULLIF(excluded.title,''),           sessions.title),
 			goal            = COALESCE(NULLIF(excluded.goal,''),            sessions.goal),
@@ -96,8 +102,10 @@ func (d *DB) Touch(s Session) error {
 			session_name    = COALESCE(NULLIF(excluded.session_name,''),    sessions.session_name),
 			state           = excluded.state,
 			status          = excluded.status,
-			pid             = excluded.pid,
-			proc_start      = excluded.proc_start,
+			-- A hook knows no pid. Zeroing it would leave a live row that no
+			-- liveness check can validate until the next scan.
+			pid             = CASE WHEN excluded.pid > 0 THEN excluded.pid ELSE sessions.pid END,
+			proc_start      = CASE WHEN excluded.pid > 0 THEN excluded.proc_start ELSE sessions.proc_start END,
 			last_boot_alive = COALESCE(excluded.last_boot_alive, sessions.last_boot_alive),
 			-- MAX(0, existing) is a no-op, so an unset LastSeen leaves age alone.
 			last_seen       = MAX(?, sessions.last_seen),
