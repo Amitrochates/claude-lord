@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>claude-lord rethink</title>
+<meta name="claude:search" content="A product rethink document for claude-lord, a session ledger for Claude Code. It repositions the tool from a human-only picker to a ledger with three clients: people, agents and other tools, and lists 21 needs with status and priority. Reads like a product brief or roadmap with a feature table and a phased polish plan.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e6eef7);--mut:light-dark(#4a5b70,#9fb2c8);--sky:light-dark(#4fb3e8,#123a5c);--sky2:light-dark(#d9effb,#10283f);--or:#ff7a1a;--line:light-dark(#dbe3ec,#22374f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.05;margin:0 0 .5em}
+h1{font-size:clamp(34px,5vw,52px)}h2{font-size:clamp(26px,3vw,34px);margin-top:.2em}h3{font-size:20px}
+p{max-width:70ch}
+.hero{background:var(--sky);color:light-dark(#0a1a2e,#e6eef7)}
+.hero .lede{font-size:18px;max-width:62ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,4vw,56px);align-items:center}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+svg{width:100%;height:auto;display:block}
+.figs{display:flex;flex-wrap:wrap;gap:28px;margin-top:20px}
+.figs b{display:block;font:700 40px/1 Outfit,sans-serif}.figs span{font-size:14px}
+.figs .hot b{color:var(--or)}
+nav.scroll{display:flex;gap:18px;white-space:nowrap;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+nav.scroll a{color:var(--ink);text-decoration:none;font-weight:600;padding:12px 0}
+nav.scroll a:hover{color:var(--or)}
+.alt{background:var(--sky2)}
+ul{padding-left:1.2em;max-width:72ch}li{margin:.3em 0}
+code{font:14px/1.4 ui-monospace,monospace;background:light-dark(#eef3f8,#16304a);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:Outfit,sans-serif;font-size:15px}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:13px;font-weight:600;white-space:nowrap}
+.have{background:light-dark(#e3eef8,#1b3550)}.partial{background:light-dark(#fff0d6,#4a3418)}.missing{background:light-dark(#ffe1cc,#5a2a10)}
+.p0{color:#fff;background:var(--or)}.p1{background:light-dark(#d9effb,#16304a)}.p2{background:light-dark(#eef1f4,#1b2838)}
+.bars{display:grid;gap:10px;max-width:720px}
+.bar{display:grid;grid-template-columns:7em minmax(0,1fr) 2.5em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:18px;border-radius:4px;background:var(--mut)}
+.bar.hot i{background:var(--or)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+@media(max-width:820px){.steps{grid-template-columns:minmax(0,1fr)}}
+.step{border-top:4px solid var(--sky);padding-top:12px}.step.hot{border-color:var(--or)}
+.q{display:grid;gap:14px;max-width:760px}.q div{border-left:3px solid var(--or);padding-left:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+
+<header class="band hero"><div class="in grid">
+  <div>
+    <h1>claude-lord is a ledger, not a picker</h1>
+    <p class="lede">The value is the record of what was open, what crashed and what each session was about. The TUI is one way in. Reposition it as a session ledger with three equal clients (people, agents, other tools) and build the agent contract before publishing.</p>
+    <div class="figs">
+      <div><b>21</b><span>needs mapped</span></div>
+      <div><b>4</b><span>already solid</span></div>
+      <div class="hot"><b>5</b><span>P0 gaps block agents</span></div>
+    </div>
+  </div>
+  <svg viewBox="0 0 520 380" role="img" aria-label="One ledger feeding three clients: people via the picker, agents via CLI JSON and a skill, tools via busy and hooks">
+    <ellipse cx="260" cy="350" rx="210" ry="18" fill="#000" opacity=".12"/>
+    <g>
+      <path d="M170 220 v80 a90 22 0 0 0 180 0 v-80" fill="#10223a"/>
+      <ellipse cx="260" cy="300" rx="90" ry="22" fill="#0a1626"/>
+      <path d="M170 220 v80 a90 22 0 0 0 180 0 v-80" fill="none" stroke="#2a4466" stroke-width="2"/>
+      <path d="M170 255 a90 22 0 0 0 180 0" fill="none" stroke="#2a4466" stroke-width="2"/>
+      <ellipse cx="260" cy="220" rx="90" ry="22" fill="#1e3a5f"/>
+      <ellipse cx="260" cy="216" rx="80" ry="16" fill="#284b75"/>
+      <text x="260" y="292" text-anchor="middle" fill="#fff" font-family="Outfit,sans-serif" font-size="22" font-weight="700">Ledger</text>
+      <text x="260" y="314" text-anchor="middle" fill="#9fc6e6" font-family="Inter,sans-serif" font-size="13">sessions · boots · prompts · PRs</text>
+    </g>
+    <g stroke-width="4" fill="none" stroke-linecap="round">
+      <path d="M200 205 C150 160 110 140 90 110" stroke="#fff" opacity=".85"/>
+      <path d="M260 196 V110" stroke="#ff7a1a"/>
+      <path d="M320 205 C370 160 410 140 430 110" stroke="#fff" opacity=".85"/>
+    </g>
+    <g font-family="Outfit,sans-serif" text-anchor="middle">
+      <rect x="20" y="40" width="140" height="66" rx="12" fill="#fff"/><rect x="20" y="96" width="140" height="10" rx="0" fill="#000" opacity=".06"/>
+      <text x="90" y="70" font-size="18" font-weight="700" fill="#10223a">People</text><text x="90" y="91" font-size="13" fill="#4a5b70" font-family="Inter,sans-serif">picker TUI</text>
+      <rect x="190" y="30" width="140" height="80" rx="12" fill="#ff7a1a"/>
+      <text x="260" y="64" font-size="20" font-weight="700" fill="#fff">Agents</text><text x="260" y="86" font-size="13" fill="#fff" font-family="Inter,sans-serif">CLI --json · skill</text>
+      <rect x="360" y="40" width="140" height="66" rx="12" fill="#fff"/>
+      <text x="430" y="70" font-size="18" font-weight="700" fill="#10223a">Tools</text><text x="430" y="91" font-size="13" fill="#4a5b70" font-family="Inter,sans-serif">busy · hooks</text>
+    </g>
+  </svg>
+</div></header>
+
+<nav class="scroll band" style="padding-block:0"><a href="#today">Today</a><a href="#why">Why rethink</a><a href="#position">Positioning</a><a href="#needs">Need table</a><a href="#cut">Cut</a><a href="#plan">Plan</a><a href="#open">Open questions</a></nav>
+
+<section id="today" class="band"><div class="in">
+  <h2>Today it has five layers and one of them gets all the features</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Layer</th><th>What it is</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>Ledger (SQLite)</td><td>sessions, boots, events, prompts with FTS, PR cache, feature/task, curation</td><td>Derived state, rebuildable. Crash detection via <code>boot_id</code> is the novel part.</td></tr>
+      <tr><td>Reconciler + hooks</td><td>60s systemd timer, optional SessionStart/Stop/SessionEnd hooks</td><td>Survives SIGKILL and reboots, which hooks alone cannot.</td></tr>
+      <tr><td>Picker TUI</td><td>grouped tree, query language, curation, opens sessions in new windows</td><td>The only surface with the full feature set.</td></tr>
+      <tr><td>CLI</td><td><code>list</code>, <code>search</code>, <code>show</code>, <code>restore</code>, <code>busy</code> …</td><td>A thin mirror of the TUI; <code>--json</code> on some commands only.</td></tr>
+      <tr><td>Integration contract</td><td>workspace roots, <code>busy</code>, task command templates</td><td>Tool-agnostic, nothing to link against.</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section id="why" class="band alt"><div class="in">
+  <h2>An agent restored nine sessions faster than the picker, around four gaps</h2>
+  <p>Asked to "revive everything open on Friday", Claude used <code>restore --last-crash</code> to find the right sessions in one call, the hard part. Then it had to work around the tool:</p>
+  <ul>
+    <li>Translate "open on Friday" into "lost to the last reboot" itself. There is no time query.</li>
+    <li>Parse <code>--print</code> output with awk. <code>restore</code> has no <code>--json</code>.</li>
+    <li>Write its own loop to open terminal tabs. The window-spawning code exists but only the TUI can reach it.</li>
+    <li>Bypass the user's <code>claude()</code> shell wrapper. claude-lord always runs the bare binary.</li>
+  </ul>
+</div></section>
+
+<section id="position" class="band"><div class="in">
+  <h2>One ledger, three equal clients, CLI first</h2>
+  <p style="font:600 22px/1.3 Outfit,sans-serif;max-width:40ch">The session ledger for Claude Code: what's open, what crashed, what each session was about, and how to bring it back. Ask it yourself, or ask your agent.</p>
+  <div class="steps">
+    <div class="step"><h3>People</h3><p>The picker TUI, unchanged in role.</p></div>
+    <div class="step hot"><h3>Agents</h3><p>CLI with a stable JSON contract, plus a shipped Claude Code skill.</p></div>
+    <div class="step"><h3>Other tools</h3><p><code>busy</code>, the workspace contract and hooks, unchanged.</p></div>
+  </div>
+  <p><b>Design rule:</b> every capability lands in the CLI first, with <code>--json</code>. The TUI calls the same code. No TUI-only verbs.</p>
+</div></section>
+
+<section id="needs" class="band alt"><div class="in">
+  <h2>Five P0 gaps stand between it and agent use</h2>
+  <div class="bars" id="bars"></div>
+  <p style="font-size:14px;color:var(--mut)">P0 blocks the agent use case · P1 makes it good · P2 is publishing polish.</p>
+  <div class="scroll"><table class="stack" id="tbl">
+    <thead><tr><th>#</th><th>Need</th><th>Who</th><th>Feature</th><th>Status</th><th>Priority</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</div></section>
+
+<section id="cut" class="band"><div class="in">
+  <h2>Three things to demote</h2>
+  <ul>
+    <li><b>Row numbers in <code>restore &lt;n&gt;</code>.</b> List order shifts, so they are fragile for agents. Keep for people; document ids as the contract.</li>
+    <li><b><code>ui [filter]</code>.</b> Duplicates the in-picker filter; fold into <code>ui &lt;query&gt;</code>.</li>
+    <li><b><code>backfill</code> as a user command.</b> Run it implicitly the first time an empty ledger opens.</li>
+  </ul>
+</div></section>
+
+<section id="plan" class="band alt"><div class="in">
+  <h2>Ship the agent contract first, publish last</h2>
+  <div class="steps">
+    <div class="step hot"><h3>1 · Agent contract (P0)</h3><p>JSON schema doc, exit codes and non-TTY behaviour, time queries, launch template, <code>restore --spawn</code>. One branch, CLI only; the TUI is rewired onto it.</p></div>
+    <div class="step"><h3>2 · Agent ergonomics (P1)</h3><p>Shipped skill, <code>show --brief</code>, restore result report, tabs, <code>timeline</code>.</p></div>
+    <div class="step"><h3>3 · Publishing (P2)</h3><p>README rewrite led by an agent example, naming, release binaries, CI against new Claude Code versions.</p></div>
+  </div>
+</div></section>
+
+<section id="open" class="band"><div class="in">
+  <h2>Three decisions for the owner</h2>
+  <div class="q">
+    <div><b>Name.</b> Rename before publishing (the name uses Anthropic's trademark), or publish as claude-lord and rename if asked?</div>
+    <div><b>Agent surface.</b> A skill only, or a skill plus an MCP server from day one? The plan defaults to skill only.</div>
+    <div><b>Platform.</b> Stay Linux-only, or add a macOS mode without crash detection, roughly doubling the audience?</div>
+  </div>
+</div></section>
+
+<script>{
+const N=[
+["N1","Know what crashed","both","Crash detection via boot_id + clean-shutdown unit","have","—"],
+["N2","Find a session by what I said","both","search, prompt FTS, query language","have","—"],
+["N3","Curate","people","rename, note, done, archive, mark-and-act","have","—"],
+["N4","Safe worktree deletion","tools","busy <path> exit-code contract","have","—"],
+["N5","Restore by time window (\"what was open Friday\")","both","list --open-at <date>, --alive-between a..b, query tokens open: and seen:","missing","P0"],
+["N6","Bulk restore without a human picking","agents","restore <query|ids…> --spawn opens each in a window; --dry-run","partial","P0"],
+["N7","Machine-readable everything","agents","--json on restore, scan, doctor and curation verbs; one schema with schema_version","partial","P0"],
+["N8","Respect the user's launcher","both","CLAUDE_LORD_LAUNCH template used by restore, spawn, --print and resume_cmd","missing","P0"],
+["N9","Never block on a TTY","agents","non-interactive without a TTY; --yes; exit codes 0 ok, 1 nothing, 2 usage, 3 ambiguous","partial","P0"],
+["N10","Agents discover it","agents","claude-lord install-skill ships a Claude Code skill","missing","P1"],
+["N11","Resume with context","agents","show <id> --brief: title, goal, last message, branch, PR, task in ≤10 lines","partial","P1"],
+["N12","Know what a restore did","both","per-session {id, window, ok, error} report after spawn","missing","P1"],
+["N13","Tabs, not windows","people","--tabs for ptyxis, kitty, wezterm, gnome-terminal","missing","P1"],
+["N14","Restore a whole feature","both","restore feature:<f> --spawn (falls out of N6)","missing","P1"],
+["N15","What was I doing on day X","both","timeline [--day d]: sessions per day with goals","missing","P1"],
+["N16","Flag drift","people","stale: parked > N days, PR merged but not done","partial","P2"],
+["N17","MCP server","agents","claude-lord mcp exposing list, search, show, restore","missing","P2"],
+["N18","One-line install","people","release binaries, curl install, AUR / Homebrew-linux","partial","P2"],
+["N19","Honest scope up front","people","README leads with problem + agent example; Linux only, internals, all local","partial","P2"],
+["N20","Survive Claude Code changes","both","doctor versioned against tested releases; CI on latest","partial","P2"],
+["N21","Publishable name","—","trademark check; neutral name with claude-lord as local alias","missing","P2"]];
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.querySelector('#tbl tbody').innerHTML=N.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]}</td><td>${esc(r[3])}</td><td><span class="pill ${r[4]}">${r[4]}</span></td><td>${r[5]==='—'?'—':`<span class="pill ${r[5].toLowerCase()}">${r[5]}</span>`}</td></tr>`).join('');
+const g=[["Have",N.filter(r=>r[4]==='have').length,""],["P0",N.filter(r=>r[5]==='P0').length,"hot"],["P1",N.filter(r=>r[5]==='P1').length,""],["P2",N.filter(r=>r[5]==='P2').length,""]];
+const mx=Math.max(...g.map(x=>x[1]));
+document.getElementById('bars').innerHTML=g.map(([l,n,c])=>`<div class="bar ${c}"><span>${l}</span><i style="width:${n/mx*100}%"></i><b>${n}</b></div>`).join('');
+}</script>
+</body></html>
